@@ -104,6 +104,198 @@ class SegmentedBar(Gtk.DrawingArea):
             pill(x3, width - x3, bg)
 
 
+class AnalogClockWidget(Gtk.DrawingArea):
+    def __init__(self):
+        super().__init__()
+        self.set_size_request(164, 164)
+        self.dark = True
+        self.accent = (0.843, 0.098, 0.129)
+        self.now = datetime.datetime.now()
+        self.set_draw_func(self._draw)
+
+    def update(self, now, dark: bool, accent_hex: str):
+        self.now = now
+        self.dark = dark
+        r, g, b = hex_to_rgb(accent_hex)
+        self.accent = (r / 255.0, g / 255.0, b / 255.0)
+        self.queue_draw()
+
+    def _draw(self, _area, cr, width, height):
+        cx, cy = width / 2.0, height / 2.0
+        rad = min(width, height) / 2.0 - 4.0
+
+        cr.arc(cx, cy, rad, 0, 2 * math.pi)
+        if self.dark:
+            cr.set_source_rgba(0.07, 0.08, 0.11, 0.72)
+        else:
+            cr.set_source_rgba(0.96, 0.97, 0.99, 0.86)
+        cr.fill_preserve()
+        cr.set_line_width(1.2)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.26) if self.dark else cr.set_source_rgba(0.08, 0.10, 0.14, 0.18)
+        cr.stroke()
+
+        fg = (1.0, 1.0, 1.0) if self.dark else (0.06, 0.07, 0.10)
+        for i in range(60):
+            ang = math.radians(i * 6.0 - 90.0)
+            is_hr = (i % 5 == 0)
+            r_out = rad - 7.0
+            r_in = rad - (15.0 if is_hr else 10.5)
+            cr.set_line_width(2.0 if is_hr else 1.0)
+            cr.set_source_rgba(*fg, 0.82 if is_hr else 0.28)
+            cr.move_to(cx + r_in * math.cos(ang), cy + r_in * math.sin(ang))
+            cr.line_to(cx + r_out * math.cos(ang), cy + r_out * math.sin(ang))
+            cr.stroke()
+
+        cr.select_font_face("Inter", 0, 1)
+        cr.set_font_size(11.0)
+        day_txt = f"{self.now.day:02d}"
+        ext = cr.text_extents(day_txt)
+        cr.set_source_rgba(*fg, 0.65)
+        cr.move_to(cx + rad * 0.44 - ext.width / 2.0, cy + ext.height / 2.0)
+        cr.show_text(day_txt)
+
+        hr = (self.now.hour % 12) + self.now.minute / 60.0
+        mn = self.now.minute + self.now.second / 60.0
+        sc = float(self.now.second)
+
+        cr.set_line_cap(1)
+        ang_h = math.radians(hr * 30.0 - 90.0)
+        cr.set_line_width(4.2)
+        cr.set_source_rgba(*fg, 0.96)
+        cr.move_to(cx - 10.0 * math.cos(ang_h), cy - 10.0 * math.sin(ang_h))
+        cr.line_to(cx + rad * 0.48 * math.cos(ang_h), cy + rad * 0.48 * math.sin(ang_h))
+        cr.stroke()
+
+        ang_m = math.radians(mn * 6.0 - 90.0)
+        cr.set_line_width(2.8)
+        cr.set_source_rgba(*fg, 0.92)
+        cr.move_to(cx - 12.0 * math.cos(ang_m), cy - 12.0 * math.sin(ang_m))
+        cr.line_to(cx + rad * 0.72 * math.cos(ang_m), cy + rad * 0.72 * math.sin(ang_m))
+        cr.stroke()
+
+        ang_s = math.radians(sc * 6.0 - 90.0)
+        cr.set_line_width(1.6)
+        cr.set_source_rgba(*self.accent, 1.0)
+        cr.move_to(cx - 16.0 * math.cos(ang_s), cy - 16.0 * math.sin(ang_s))
+        cr.line_to(cx + rad * 0.78 * math.cos(ang_s), cy + rad * 0.78 * math.sin(ang_s))
+        cr.stroke()
+
+        cr.arc(cx, cy, 4.2, 0, 2 * math.pi)
+        cr.set_source_rgba(*self.accent, 1.0)
+        cr.fill()
+        cr.arc(cx, cy, 1.8, 0, 2 * math.pi)
+        cr.set_source_rgba(0.06, 0.07, 0.10, 1.0) if self.dark else cr.set_source_rgba(1.0, 1.0, 1.0, 1.0)
+        cr.fill()
+
+
+class ActivityRingsWidget(Gtk.DrawingArea):
+    def __init__(self):
+        super().__init__()
+        self.set_size_request(280, 92)
+        self.dark = True
+        self.accent = (0.843, 0.098, 0.129)
+        self.items = [
+            (0.12, "12%", "CPU"),
+            (0.20, "0.9", "ОЗУ ГБ"),
+            (0.42, "42°", "ТЕМП"),
+        ]
+        self.set_draw_func(self._draw)
+
+    def set_metrics(self, items: list, dark: bool, accent_hex: str):
+        self.items = items
+        self.dark = dark
+        r, g, b = hex_to_rgb(accent_hex)
+        self.accent = (r / 255.0, g / 255.0, b / 255.0)
+        self.queue_draw()
+
+    def _draw(self, _area, cr, width, height):
+        fg = (1.0, 1.0, 1.0) if self.dark else (0.06, 0.07, 0.10)
+        dim = (0.72, 0.75, 0.82) if self.dark else (0.32, 0.35, 0.42)
+        track = (1.0, 1.0, 1.0, 0.13) if self.dark else (0.06, 0.07, 0.10, 0.12)
+        colors = [
+            (*self.accent, 1.0),
+            (*fg, 0.92),
+            (*dim, 0.88),
+        ]
+        col_w = width / 3.0
+        rad = 27.0
+        cy = 34.0
+        cr.set_line_cap(1)
+
+        for idx, (frac, val_txt, lbl_txt) in enumerate(self.items[:3]):
+            cx = col_w * (idx + 0.5)
+            cr.new_path()
+            cr.set_line_width(5.2)
+            cr.set_source_rgba(*track)
+            cr.arc(cx, cy, rad, 0, 2 * math.pi)
+            cr.stroke()
+
+            clamped = max(0.05, min(1.0, float(frac)))
+            cr.new_path()
+            cr.set_source_rgba(*colors[idx])
+            start = -math.pi / 2.0
+            cr.arc(cx, cy, rad, start, start + clamped * 2 * math.pi)
+            cr.stroke()
+
+            cr.select_font_face("Inter", 0, 1)
+            cr.set_font_size(12.5)
+            ext = cr.text_extents(val_txt)
+            cr.set_source_rgba(*fg, 0.96)
+            cr.move_to(cx - ext.width / 2.0 - ext.x_bearing, cy + ext.height / 2.0)
+            cr.show_text(val_txt)
+
+            cr.set_font_size(9.5)
+            lext = cr.text_extents(lbl_txt)
+            cr.set_source_rgba(*dim, 0.90)
+            cr.move_to(cx - lext.width / 2.0 - lext.x_bearing, height - 6.0)
+            cr.show_text(lbl_txt)
+
+
+class VinylDiscWidget(Gtk.DrawingArea):
+    def __init__(self):
+        super().__init__()
+        self.set_size_request(86, 86)
+        self.dark = True
+        self.accent = (0.843, 0.098, 0.129)
+        self.set_draw_func(self._draw)
+
+    def update(self, dark: bool, accent_hex: str):
+        self.dark = dark
+        r, g, b = hex_to_rgb(accent_hex)
+        self.accent = (r / 255.0, g / 255.0, b / 255.0)
+        self.queue_draw()
+
+    def _draw(self, _area, cr, width, height):
+        cx, cy = width / 2.0, height / 2.0
+        rad = min(width, height) / 2.0 - 2.0
+
+        cr.arc(cx, cy, rad, 0, 2 * math.pi)
+        cr.set_source_rgba(0.08, 0.09, 0.12, 0.96) if self.dark else cr.set_source_rgba(0.12, 0.13, 0.17, 0.94)
+        cr.fill_preserve()
+        cr.set_line_width(1.2)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.22)
+        cr.stroke()
+
+        for r_ring in (rad * 0.84, rad * 0.68, rad * 0.52):
+            cr.arc(cx, cy, r_ring, 0, 2 * math.pi)
+            cr.set_line_width(0.9)
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.14)
+            cr.stroke()
+
+        cr.arc(cx, cy, rad * 0.76, -math.pi * 0.82, -math.pi * 0.52)
+        cr.set_line_width(2.0)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.24)
+        cr.stroke()
+
+        cr.arc(cx, cy, rad * 0.32, 0, 2 * math.pi)
+        cr.set_source_rgba(*self.accent, 0.96)
+        cr.fill()
+
+        cr.arc(cx, cy, 4.0, 0, 2 * math.pi)
+        cr.set_source_rgba(0.06, 0.07, 0.10, 1.0)
+        cr.fill()
+
+
 class NothingDesktopShell(Gtk.Application):
     def __init__(self):
         super().__init__(application_id="org.nothingarch.widgets")
@@ -126,6 +318,9 @@ class NothingDesktopShell(Gtk.Application):
         self._last_play_key = None
         self._last_seg_key = None
         self._bg_started = False
+        self._wifi_on = True
+        self._bt_on = True
+        self._style_sig = None
 
     def _scan_running_apps(self) -> set:
         found = set()
@@ -199,9 +394,9 @@ class NothingDesktopShell(Gtk.Application):
             avail_kb = info.get("MemAvailable", total_kb)
             used_gb = (total_kb - avail_kb) / (1024.0 * 1024.0)
             pct = max(0.0, min(100.0, (1.0 - avail_kb / total_kb) * 100.0))
-            return pct, f"{used_gb:.1f} ГБ" if self.state.get("language", "ru") == "ru" else f"{used_gb:.1f} GB"
+            return pct, used_gb, f"{used_gb:.1f} ГБ" if self.state.get("language", "ru") == "ru" else f"{used_gb:.1f} GB"
         except Exception:
-            return 15.0, "1.0 ГБ"
+            return 15.0, 1.0, "1.0 ГБ"
 
     def read_battery(self) -> tuple:
         ps_root = Path("/sys/class/power_supply")
@@ -331,9 +526,9 @@ class NothingDesktopShell(Gtk.Application):
         for key, box in self.widget_boxes.items():
             if key == "clock":
                 continue
-            box.remove_css_class("w-card")
             box.remove_css_class("w-card-edit")
-            box.add_css_class("w-card-edit" if enabled else "w-card")
+            if enabled:
+                box.add_css_class("w-card-edit")
         for item in self.custom_widgets.values():
             box = item["widget"]
             box.remove_css_class("w-card")
@@ -357,6 +552,17 @@ class NothingDesktopShell(Gtk.Application):
         if self.dock_win:
             self._apply_dock_layout()
 
+    def _current_style_sig(self) -> tuple:
+        return (
+            self.state.get("clock_style", "editorial"),
+            self.state.get("calendar_style", "card"),
+            self.state.get("connect_style", "circles"),
+            self.state.get("media_style", "vinyl"),
+            self.state.get("activity_style", "rings"),
+            self.state.get("theme", "dark"),
+            self.state.get("language", "ru"),
+        )
+
     def do_activate(self):
         PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
         display = Gdk.Display.get_default()
@@ -374,7 +580,7 @@ class NothingDesktopShell(Gtk.Application):
             self._bg_started = True
             threading.Thread(target=self._bg_probe_loop, daemon=True).start()
 
-        GLib.timeout_add_seconds(2, self.update_tick)
+        GLib.timeout_add_seconds(1, self.update_tick)
         try:
             from gi.repository import GLibUnix
             GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, self._on_reload)
@@ -422,139 +628,449 @@ class NothingDesktopShell(Gtk.Application):
         self.edit_toolbar.set_visible(False)
         self.fixed.put(self.edit_toolbar, 260, 624)
 
-        clock_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.hero_clock_lbl = Gtk.Label(label="00:00")
-        self.hero_clock_lbl.add_css_class("hero-clock")
-        clock_box.append(self.hero_clock_lbl)
-        self._register_widget("clock", clock_box)
-
-        cal_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        cal_card.add_css_class("w-card")
-        cal_card.set_size_request(126, 134)
-        self.cal_month = Gtk.Label(label="ДЕК")
-        self.cal_month.add_css_class("cal-month")
-        self.cal_day = Gtk.Label(label="04")
-        self.cal_day.add_css_class("cal-day")
-        self.cal_week = Gtk.Label(label="ПЯТНИЦА")
-        self.cal_week.add_css_class("cal-week")
-        cal_card.append(self.cal_month)
-        cal_card.append(self.cal_day)
-        cal_card.append(self.cal_week)
-        self._register_widget("calendar", cal_card)
-
-        conn_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
-        conn_card.add_css_class("w-card")
-        conn_card.set_size_request(174, 134)
-        self.conn_title = Gtk.Label(label=tr(self.state, "connect").upper(), xalign=0)
-        self.conn_title.add_css_class("w-kicker")
-        conn_card.append(self.conn_title)
-
-        self.w_wifi_btn = Gtk.Button()
-        self.w_wifi_btn.add_css_class("conn-pill-on")
-        w_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.w_wifi_ico = make_svg_image("wifi", "dark" if self.is_dark() else "light", 14)
-        w_row.append(self.w_wifi_ico)
-        w_row.append(Gtk.Label(label="Wi-Fi", xalign=0))
-        self.w_wifi_btn.set_child(w_row)
-        self.w_wifi_btn.connect("clicked", lambda _b: None if self.edit_mode else self._toggle_quick_wifi())
-        conn_card.append(self.w_wifi_btn)
-
-        self.w_bt_btn = Gtk.Button()
-        self.w_bt_btn.add_css_class("conn-pill-on")
-        b_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.w_bt_ico = make_svg_image("bluetooth", "dark" if self.is_dark() else "light", 14)
-        b_row.append(self.w_bt_ico)
-        b_row.append(Gtk.Label(label="Bluetooth", xalign=0))
-        self.w_bt_btn.set_child(b_row)
-        self.w_bt_btn.connect("clicked", lambda _b: None if self.edit_mode else self._toggle_quick_bt())
-        conn_card.append(self.w_bt_btn)
-
-        self.conn_sub = Gtk.Label(label="", xalign=0)
-        self.conn_sub.set_visible(False)
-        self._register_widget("connect", conn_card)
-
-        media_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        media_card.add_css_class("w-card")
-        media_card.set_size_request(312, 126)
-        if COVER_FALLBACK.exists():
-            pic = Gtk.Picture.new_for_filename(str(COVER_FALLBACK))
-            pic.set_size_request(94, 94)
-            pic.set_can_shrink(True)
-            media_card.append(pic)
-        m_right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        m_right.set_hexpand(True)
-        self.track_lbl = Gtk.Label(label=tr(self.state, "ready_play"), xalign=0)
-        self.track_lbl.add_css_class("w-row-text")
-        self.track_lbl.set_ellipsize(3)
-        self.artist_lbl = Gtk.Label(label=tr(self.state, "nothing_audio"), xalign=0)
-        self.artist_lbl.add_css_class("w-sub")
-        self.artist_lbl.set_ellipsize(3)
-        m_sp = Gtk.Box()
-        m_sp.set_vexpand(True)
-        m_ctrl = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        m_ctrl.set_halign(Gtk.Align.END)
-        self.play_btn = Gtk.Button()
-        self.play_btn.add_css_class("media-play-btn")
-        self.play_btn.set_child(make_svg_image("play", "dark" if self.is_dark() else "light", 15))
-        self.play_btn.connect("clicked", lambda _b: self.run_cmd(["playerctl", "play-pause"]))
-        next_btn = Gtk.Button()
-        next_btn.add_css_class("media-next-btn")
-        next_btn.set_child(make_svg_image("next", "light" if self.is_dark() else "dark", 14))
-        next_btn.connect("clicked", lambda _b: self.run_cmd(["playerctl", "next"]))
-        self.next_btn = next_btn
-        m_ctrl.append(self.play_btn)
-        m_ctrl.append(next_btn)
-        m_right.append(self.track_lbl)
-        m_right.append(self.artist_lbl)
-        m_right.append(m_sp)
-        m_right.append(m_ctrl)
-        media_card.append(m_right)
-        self._register_widget("media", media_card)
-
-        act_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        act_card.add_css_class("w-card")
-        act_card.set_size_request(312, -1)
-        act_head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.act_kicker = Gtk.Label(label=tr(self.state, "activity"), xalign=0)
-        self.act_kicker.add_css_class("w-kicker")
-        self.act_kicker.set_hexpand(True)
-        self.act_today = Gtk.Label(label=tr(self.state, "today"), xalign=1)
-        self.act_today.add_css_class("w-kicker")
-        act_head.append(self.act_kicker)
-        act_head.append(self.act_today)
-        self.uptime_lbl = Gtk.Label(label="0ч 01м", xalign=0)
-        self.uptime_lbl.add_css_class("w-metric")
-        self.seg_bar = SegmentedBar()
-        self.cpu_lbl = Gtk.Label(label=tr(self.state, "cpu"), xalign=0)
-        self.ram_lbl = Gtk.Label(label=tr(self.state, "memory"), xalign=0)
-        self.pwr_lbl = Gtk.Label(label=tr(self.state, "power"), xalign=0)
-        self.cpu_val = Gtk.Label(label="8%", xalign=1)
-        self.ram_val = Gtk.Label(label="1.0 ГБ", xalign=1)
-        self.bat_val = Gtk.Label(label="100% AC", xalign=1)
-        for v in (self.cpu_val, self.ram_val, self.bat_val):
-            v.add_css_class("w-row-val")
-        act_card.append(act_head)
-        act_card.append(self.uptime_lbl)
-        act_card.append(self.seg_bar)
-        act_card.append(self._dot_row("dot-accent", self.cpu_lbl, self.cpu_val))
-        act_card.append(self._dot_row("dot-fg", self.ram_lbl, self.ram_val))
-        act_card.append(self._dot_row("dot-dim", self.pwr_lbl, self.bat_val))
-        self._register_widget("activity", act_card)
-
-        note_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        note_card.add_css_class("w-card")
-        note_card.set_size_request(290, -1)
-        self.note_kicker = Gtk.Label(label=tr(self.state, "note_title"), xalign=0)
-        self.note_kicker.add_css_class("w-kicker")
-        self.note_body = Gtk.Label(label=self.state.get("note_text", ""), xalign=0, wrap=True)
-        self.note_body.add_css_class("w-row-text")
-        note_card.append(self.note_kicker)
-        note_card.append(self.note_body)
-        self._register_widget("note", note_card)
+        self._rebuild_core_widgets()
         self._load_custom_widgets()
 
         self.canvas_win.set_child(self.fixed)
         self.canvas_win.present()
+
+    def _rebuild_core_widgets(self):
+        for w in list(self.widget_boxes.values()):
+            try:
+                self.fixed.remove(w)
+            except Exception:
+                pass
+        self.widget_boxes.clear()
+        self._style_sig = self._current_style_sig()
+        self._last_play_key = None
+        self._last_seg_key = None
+
+        self.clock_refs = {}
+        self.cal_refs = {}
+        self.conn_refs = {}
+        self.media_refs = {}
+        self.act_refs = {}
+
+        self._register_widget("clock", self._make_clock_widget())
+        self._register_widget("calendar", self._make_calendar_widget())
+        self._register_widget("connect", self._make_connect_widget())
+        self._register_widget("media", self._make_media_widget())
+        self._register_widget("activity", self._make_activity_widget())
+        self._register_widget("note", self._make_note_widget())
+        self.sync_widget_positions()
+
+    def _make_clock_widget(self) -> Gtk.Widget:
+        style = self.state.get("clock_style", "editorial")
+        wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        wrap.set_size_request(340, -1)
+        wrap.set_halign(Gtk.Align.CENTER)
+
+        if style == "analog":
+            analog = AnalogClockWidget()
+            analog.set_halign(Gtk.Align.CENTER)
+            wrap.append(analog)
+            self.clock_refs["analog"] = analog
+            return wrap
+
+        if style == "stacked":
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            card.add_css_class("w-card")
+            card.set_size_request(152, 162)
+            card.set_halign(Gtk.Align.CENTER)
+            top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            dot = Gtk.Label(label="●")
+            dot.add_css_class("dot-accent")
+            wk = Gtk.Label(label="СБ 05", xalign=0)
+            wk.add_css_class("w-kicker")
+            top.append(dot)
+            top.append(wk)
+            hr = Gtk.Label(label="00")
+            hr.add_css_class("hero-clock-stack-hr")
+            mn = Gtk.Label(label="00")
+            mn.add_css_class("hero-clock-stack-min")
+            card.append(top)
+            card.append(hr)
+            card.append(mn)
+            wrap.append(card)
+            self.clock_refs.update({"hr": hr, "min": mn, "short_date": wk})
+            return wrap
+
+        if style == "pill":
+            card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+            card.add_css_class("w-card-pill")
+            card.set_halign(Gtk.Align.CENTER)
+            tm = Gtk.Label(label="00:00")
+            tm.add_css_class("hero-clock-pill-time")
+            sep = Gtk.Box()
+            sep.add_css_class("w-vsep")
+            rcol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            rcol.set_valign(Gtk.Align.CENTER)
+            d1 = Gtk.Label(label="СУББОТА", xalign=0)
+            d1.add_css_class("cal-month")
+            d2 = Gtk.Label(label="05 ДЕКАБРЯ", xalign=0)
+            d2.add_css_class("w-row-text")
+            sec = Gtk.Label(label="● 00", xalign=0)
+            sec.add_css_class("w-kicker")
+            rcol.append(d1)
+            rcol.append(d2)
+            rcol.append(sec)
+            card.append(tm)
+            card.append(sep)
+            card.append(rcol)
+            wrap.append(card)
+            self.clock_refs.update({"full": tm, "weekday": d1, "day_month": d2, "sec": sec})
+            return wrap
+
+        if style == "dot":
+            lbl = Gtk.Label(label="00:00")
+            lbl.add_css_class("hero-clock-dot")
+            lbl.set_halign(Gtk.Align.CENTER)
+            wrap.append(lbl)
+            self.clock_refs["full"] = lbl
+            return wrap
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        row.set_halign(Gtk.Align.CENTER)
+        hr = Gtk.Label(label="00")
+        hr.add_css_class("hero-clock-hr")
+        sep = Gtk.Label(label=":")
+        sep.add_css_class("hero-clock-sep")
+        mn = Gtk.Label(label="00")
+        mn.add_css_class("hero-clock-min")
+        row.append(hr)
+        row.append(sep)
+        row.append(mn)
+        dt = Gtk.Label(label="СУББОТА · 05 ДЕКАБРЯ")
+        dt.add_css_class("hero-clock-date")
+        dt.set_halign(Gtk.Align.CENTER)
+        wrap.append(row)
+        wrap.append(dt)
+        self.clock_refs.update({"hr": hr, "min": mn, "date": dt})
+        return wrap
+
+    def _make_calendar_widget(self) -> Gtk.Widget:
+        style = self.state.get("calendar_style", "card")
+        if style == "circle":
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            card.add_css_class("w-card-circle")
+            card.set_size_request(130, 130)
+            card.set_valign(Gtk.Align.CENTER)
+            m = Gtk.Label(label="ДЕК")
+            m.add_css_class("cal-month")
+            d = Gtk.Label(label="05")
+            d.add_css_class("cal-day")
+            w = Gtk.Label(label="СБ")
+            w.add_css_class("cal-week")
+            card.append(m)
+            card.append(d)
+            card.append(w)
+            self.cal_refs.update({"month": m, "day": d, "week": w, "short_week": True})
+            return card
+
+        if style == "matrix":
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            card.add_css_class("w-card")
+            card.set_size_request(126, 134)
+            head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            m = Gtk.Label(label="ДЕК", xalign=0)
+            m.add_css_class("cal-month")
+            m.set_hexpand(True)
+            wk = Gtk.Label(label="СБ", xalign=1)
+            wk.add_css_class("w-kicker")
+            head.append(m)
+            head.append(wk)
+            d = Gtk.Label(label="05", xalign=0)
+            d.add_css_class("cal-day")
+            wrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+            wrow.set_halign(Gtk.Align.CENTER)
+            wrow.set_margin_top(4)
+            day_dots = []
+            for _ in range(7):
+                dot_box = Gtk.Box()
+                dot_box.add_css_class("cal-dot-day")
+                dot_box.set_valign(Gtk.Align.CENTER)
+                wrow.append(dot_box)
+                day_dots.append(dot_box)
+            card.append(head)
+            card.append(d)
+            card.append(wrow)
+            self.cal_refs.update({"month": m, "day": d, "week": wk, "short_week": True, "week_dots": day_dots})
+            return card
+
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        card.add_css_class("w-card")
+        card.set_size_request(126, 134)
+        m = Gtk.Label(label="ДЕК")
+        m.add_css_class("cal-month")
+        d = Gtk.Label(label="05")
+        d.add_css_class("cal-day")
+        w = Gtk.Label(label="СУББОТА")
+        w.add_css_class("cal-week")
+        card.append(m)
+        card.append(d)
+        card.append(w)
+        self.cal_refs.update({"month": m, "day": d, "week": w, "short_week": False})
+        return card
+
+    def _make_connect_widget(self) -> Gtk.Widget:
+        style = self.state.get("connect_style", "circles")
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        card.add_css_class("w-card")
+        card.set_size_request(174, 134)
+
+        title = Gtk.Label(label=tr(self.state, "connect").upper(), xalign=0)
+        title.add_css_class("w-kicker")
+        card.append(title)
+
+        if style == "circles":
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+            row.set_halign(Gtk.Align.CENTER)
+            row.set_vexpand(True)
+            row.set_valign(Gtk.Align.CENTER)
+
+            def _circle_item(ico_name: str, lbl_txt: str, on_state: bool, cb):
+                col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                col.set_halign(Gtk.Align.CENTER)
+                btn = Gtk.Button()
+                btn.add_css_class("conn-circle-on" if on_state else "conn-circle-off")
+                inv = "dark" if self.is_dark() else "light"
+                norm = "light" if self.is_dark() else "dark"
+                ico = make_svg_image(ico_name, inv if on_state else norm, 20)
+                btn.set_child(ico)
+                btn.connect("clicked", lambda _b: None if self.edit_mode else cb())
+                lb = Gtk.Label(label=lbl_txt)
+                lb.add_css_class("w-kicker")
+                col.append(btn)
+                col.append(lb)
+                return col, btn, ico
+
+            wcol, wbtn, wico = _circle_item("wifi", "WI-FI", self._wifi_on, self._toggle_quick_wifi)
+            bcol, bbtn, bico = _circle_item("bluetooth", "BT", self._bt_on, self._toggle_quick_bt)
+            row.append(wcol)
+            row.append(bcol)
+            card.append(row)
+            self.conn_refs.update({"mode": "circles", "wifi_btn": wbtn, "wifi_ico": wico, "bt_btn": bbtn, "bt_ico": bico})
+            return card
+
+        if style == "compact":
+            for key, ico_name, label_txt, on_state, cb in (
+                ("wifi", "wifi", "Wi-Fi", self._wifi_on, self._toggle_quick_wifi),
+                ("bt", "bluetooth", "Bluetooth", self._bt_on, self._toggle_quick_bt),
+            ):
+                btn = Gtk.Button()
+                btn.add_css_class("conn-pill-off")
+                r = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                norm = "light" if self.is_dark() else "dark"
+                ico = make_svg_image(ico_name, norm, 14)
+                lb = Gtk.Label(label=label_txt, xalign=0)
+                lb.set_hexpand(True)
+                dot = Gtk.Label(label="●")
+                dot.add_css_class("dot-accent" if on_state else "dot-dim")
+                r.append(ico)
+                r.append(lb)
+                r.append(dot)
+                btn.set_child(r)
+                btn.connect("clicked", lambda _b, fn=cb: None if self.edit_mode else fn())
+                card.append(btn)
+                self.conn_refs[f"{key}_btn"] = btn
+                self.conn_refs[f"{key}_dot"] = dot
+            self.conn_refs["mode"] = "compact"
+            return card
+
+        wbtn = Gtk.Button()
+        wbtn.add_css_class("conn-pill-on" if self._wifi_on else "conn-pill-off")
+        wrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        inv = "dark" if self.is_dark() else "light"
+        norm = "light" if self.is_dark() else "dark"
+        wico = make_svg_image("wifi", inv if self._wifi_on else norm, 14)
+        wrow.append(wico)
+        wrow.append(Gtk.Label(label="Wi-Fi", xalign=0))
+        wbtn.set_child(wrow)
+        wbtn.connect("clicked", lambda _b: None if self.edit_mode else self._toggle_quick_wifi())
+        card.append(wbtn)
+
+        bbtn = Gtk.Button()
+        bbtn.add_css_class("conn-pill-on" if self._bt_on else "conn-pill-off")
+        brow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        bico = make_svg_image("bluetooth", inv if self._bt_on else norm, 14)
+        brow.append(bico)
+        brow.append(Gtk.Label(label="Bluetooth", xalign=0))
+        bbtn.set_child(brow)
+        bbtn.connect("clicked", lambda _b: None if self.edit_mode else self._toggle_quick_bt())
+        card.append(bbtn)
+        self.conn_refs.update({"mode": "pills", "wifi_btn": wbtn, "wifi_ico": wico, "bt_btn": bbtn, "bt_ico": bico})
+        return card
+
+    def _make_media_widget(self) -> Gtk.Widget:
+        style = self.state.get("media_style", "vinyl")
+        inv = "dark" if self.is_dark() else "light"
+        norm = "light" if self.is_dark() else "dark"
+
+        if style == "pill":
+            card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            card.add_css_class("w-card-pill")
+            card.set_size_request(312, 66)
+            dot = Gtk.Label(label="●")
+            dot.add_css_class("dot-accent")
+            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            col.set_hexpand(True)
+            col.set_valign(Gtk.Align.CENTER)
+            t_lbl = Gtk.Label(label=tr(self.state, "ready_play"), xalign=0)
+            t_lbl.add_css_class("w-row-text")
+            t_lbl.set_ellipsize(3)
+            a_lbl = Gtk.Label(label=tr(self.state, "nothing_audio"), xalign=0)
+            a_lbl.add_css_class("w-sub")
+            a_lbl.set_ellipsize(3)
+            col.append(t_lbl)
+            col.append(a_lbl)
+            pbtn = Gtk.Button()
+            pbtn.add_css_class("media-play-btn")
+            pbtn.set_valign(Gtk.Align.CENTER)
+            pbtn.set_child(make_svg_image("play", inv, 14))
+            pbtn.connect("clicked", lambda _b: self.run_cmd(["playerctl", "play-pause"]))
+            nbtn = Gtk.Button()
+            nbtn.add_css_class("media-next-btn")
+            nbtn.set_valign(Gtk.Align.CENTER)
+            nbtn.set_child(make_svg_image("next", norm, 13))
+            nbtn.connect("clicked", lambda _b: self.run_cmd(["playerctl", "next"]))
+            card.append(dot)
+            card.append(col)
+            card.append(pbtn)
+            card.append(nbtn)
+            self.media_refs.update({"track": t_lbl, "artist": a_lbl, "play": pbtn, "next": nbtn})
+            return card
+
+        card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        card.add_css_class("w-card")
+        card.set_size_request(312, 122)
+
+        if style == "vinyl":
+            vinyl = VinylDiscWidget()
+            vinyl.set_valign(Gtk.Align.CENTER)
+            vinyl.update(self.is_dark(), self.state.get("accent", "#d71921"))
+            card.append(vinyl)
+            self.media_refs["vinyl"] = vinyl
+        elif COVER_FALLBACK.exists():
+            pic = Gtk.Picture.new_for_filename(str(COVER_FALLBACK))
+            pic.set_size_request(88, 88)
+            pic.set_can_shrink(True)
+            card.append(pic)
+
+        m_right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        m_right.set_hexpand(True)
+        t_lbl = Gtk.Label(label=tr(self.state, "ready_play"), xalign=0)
+        t_lbl.add_css_class("w-row-text")
+        t_lbl.set_ellipsize(3)
+        a_lbl = Gtk.Label(label=tr(self.state, "nothing_audio"), xalign=0)
+        a_lbl.add_css_class("w-sub")
+        a_lbl.set_ellipsize(3)
+        sp = Gtk.Box()
+        sp.set_vexpand(True)
+        ctrl = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        ctrl.set_halign(Gtk.Align.END)
+        pbtn = Gtk.Button()
+        pbtn.add_css_class("media-play-btn")
+        pbtn.set_child(make_svg_image("play", inv, 15))
+        pbtn.connect("clicked", lambda _b: self.run_cmd(["playerctl", "play-pause"]))
+        nbtn = Gtk.Button()
+        nbtn.add_css_class("media-next-btn")
+        nbtn.set_child(make_svg_image("next", norm, 14))
+        nbtn.connect("clicked", lambda _b: self.run_cmd(["playerctl", "next"]))
+        ctrl.append(pbtn)
+        ctrl.append(nbtn)
+        m_right.append(t_lbl)
+        m_right.append(a_lbl)
+        m_right.append(sp)
+        m_right.append(ctrl)
+        card.append(m_right)
+        self.media_refs.update({"track": t_lbl, "artist": a_lbl, "play": pbtn, "next": nbtn})
+        return card
+
+    def _make_activity_widget(self) -> Gtk.Widget:
+        style = self.state.get("activity_style", "rings")
+        if style == "compact":
+            card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            card.add_css_class("w-card-pill")
+            card.set_size_request(312, 46)
+            dot = Gtk.Label(label="●")
+            dot.add_css_class("dot-accent")
+            line = Gtk.Label(label="CPU 8%  ·  ОЗУ 0.9 ГБ  ·  42°C", xalign=0)
+            line.add_css_class("w-row-text")
+            line.set_hexpand(True)
+            card.append(dot)
+            card.append(line)
+            self.act_refs.update({"mode": "compact", "line": line})
+            return card
+
+        if style == "rings":
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            card.add_css_class("w-card")
+            card.set_size_request(312, 148)
+            head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            k = Gtk.Label(label=tr(self.state, "activity"), xalign=0)
+            k.add_css_class("w-kicker")
+            k.set_hexpand(True)
+            up = Gtk.Label(label="0ч 01м", xalign=1)
+            up.add_css_class("w-row-val")
+            head.append(k)
+            head.append(up)
+            rings = ActivityRingsWidget()
+            rings.set_halign(Gtk.Align.CENTER)
+            card.append(head)
+            card.append(rings)
+            self.act_refs.update({"mode": "rings", "uptime": up, "rings": rings})
+            return card
+
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        card.add_css_class("w-card")
+        card.set_size_request(312, -1)
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        k = Gtk.Label(label=tr(self.state, "activity"), xalign=0)
+        k.add_css_class("w-kicker")
+        k.set_hexpand(True)
+        td = Gtk.Label(label=tr(self.state, "today"), xalign=1)
+        td.add_css_class("w-kicker")
+        head.append(k)
+        head.append(td)
+        up = Gtk.Label(label="0ч 01м", xalign=0)
+        up.add_css_class("w-metric")
+        seg = SegmentedBar()
+        c_lbl = Gtk.Label(label=tr(self.state, "cpu"), xalign=0)
+        r_lbl = Gtk.Label(label=tr(self.state, "memory"), xalign=0)
+        p_lbl = Gtk.Label(label=tr(self.state, "power"), xalign=0)
+        c_val = Gtk.Label(label="8%", xalign=1)
+        r_val = Gtk.Label(label="1.0 ГБ", xalign=1)
+        b_val = Gtk.Label(label="100% AC", xalign=1)
+        for v in (c_val, r_val, b_val):
+            v.add_css_class("w-row-val")
+        card.append(head)
+        card.append(up)
+        card.append(seg)
+        card.append(self._dot_row("dot-accent", c_lbl, c_val))
+        card.append(self._dot_row("dot-fg", r_lbl, r_val))
+        card.append(self._dot_row("dot-dim", p_lbl, b_val))
+        self.act_refs.update({
+            "mode": "bars",
+            "uptime": up,
+            "seg": seg,
+            "pwr_lbl": p_lbl,
+            "cpu_val": c_val,
+            "ram_val": r_val,
+            "bat_val": b_val,
+        })
+        return card
+
+    def _make_note_widget(self) -> Gtk.Widget:
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        card.add_css_class("w-card")
+        card.set_size_request(312, -1)
+        self.note_kicker = Gtk.Label(label=tr(self.state, "note_title"), xalign=0)
+        self.note_kicker.add_css_class("w-kicker")
+        self.note_body = Gtk.Label(label=self.state.get("note_text", ""), xalign=0, wrap=True)
+        self.note_body.add_css_class("w-row-text")
+        card.append(self.note_kicker)
+        card.append(self.note_body)
+        return card
 
     def _load_custom_widgets(self):
         for item in list(self.custom_widgets.values()):
@@ -614,24 +1130,39 @@ class NothingDesktopShell(Gtk.Application):
             self.custom_widgets[wid] = {"manifest": m, "widget": card, "val_lbl": val_lbl}
 
     def _toggle_quick_wifi(self):
-        cur = self.w_wifi_btn.has_css_class("conn-pill-on")
-        self.run_cmd(["nmcli", "radio", "wifi", "off" if cur else "on"])
-        self._set_conn_pill(self.w_wifi_btn, self.w_wifi_ico, "wifi", not cur)
+        self._wifi_on = not self._wifi_on
+        self.run_cmd(["nmcli", "radio", "wifi", "on" if self._wifi_on else "off"])
+        self._sync_conn_ui()
 
     def _toggle_quick_bt(self):
-        cur = self.w_bt_btn.has_css_class("conn-pill-on")
-        self.run_cmd(["bluetoothctl", "power", "off" if cur else "on"])
-        self._set_conn_pill(self.w_bt_btn, self.w_bt_ico, "bluetooth", not cur)
+        self._bt_on = not self._bt_on
+        self.run_cmd(["bluetoothctl", "power", "on" if self._bt_on else "off"])
+        self._sync_conn_ui()
 
-    def _set_conn_pill(self, btn: Gtk.Button, img: Gtk.Image, name: str, on: bool):
-        btn.remove_css_class("conn-pill-on")
-        btn.remove_css_class("conn-pill-off")
-        btn.add_css_class("conn-pill-on" if on else "conn-pill-off")
+    def _sync_conn_ui(self):
+        mode = self.conn_refs.get("mode", "circles")
         inv = "dark" if self.is_dark() else "light"
         norm = "light" if self.is_dark() else "dark"
-        p = svg_path(name, inv if on else norm)
-        if os.path.exists(p):
-            img.set_from_file(p)
+        for key, ico_name, on_state in (("wifi", "wifi", self._wifi_on), ("bt", "bluetooth", self._bt_on)):
+            if mode == "compact":
+                dot = self.conn_refs.get(f"{key}_dot")
+                if dot is not None:
+                    dot.remove_css_class("dot-accent")
+                    dot.remove_css_class("dot-dim")
+                    dot.add_css_class("dot-accent" if on_state else "dot-dim")
+            else:
+                btn = self.conn_refs.get(f"{key}_btn")
+                img = self.conn_refs.get(f"{key}_ico")
+                on_cls = "conn-circle-on" if mode == "circles" else "conn-pill-on"
+                off_cls = "conn-circle-off" if mode == "circles" else "conn-pill-off"
+                if btn is not None:
+                    btn.remove_css_class(on_cls)
+                    btn.remove_css_class(off_cls)
+                    btn.add_css_class(on_cls if on_state else off_cls)
+                if img is not None:
+                    p = svg_path(ico_name, inv if on_state else norm)
+                    if os.path.exists(p):
+                        img.set_from_file(p)
 
     def _register_widget(self, key: str, widget: Gtk.Widget):
         self.widget_boxes[key] = widget
@@ -867,21 +1398,16 @@ class NothingDesktopShell(Gtk.Application):
         self._hw_cache = load_hardware(self.state)
         self._last_play_key = None
         self._last_seg_key = None
-        self.sync_widget_positions()
+        if self._current_style_sig() != self._style_sig:
+            self._rebuild_core_widgets()
+        else:
+            self.sync_widget_positions()
+            self.note_kicker.set_label(tr(self.state, "note_title"))
+            self.note_body.set_label(self.state.get("note_text", ""))
+            self._sync_conn_ui()
         self._load_custom_widgets()
         self._populate_dock()
         self._apply_dock_layout()
-        self.conn_title.set_label(tr(self.state, "connect").upper())
-        self._set_conn_pill(self.w_wifi_btn, self.w_wifi_ico, "wifi", self.w_wifi_btn.has_css_class("conn-pill-on"))
-        self._set_conn_pill(self.w_bt_btn, self.w_bt_ico, "bluetooth", self.w_bt_btn.has_css_class("conn-pill-on"))
-        self.act_kicker.set_label(tr(self.state, "activity"))
-        self.act_today.set_label(tr(self.state, "today"))
-        self.cpu_lbl.set_label(tr(self.state, "cpu"))
-        self.ram_lbl.set_label(tr(self.state, "memory"))
-        self.pwr_lbl.set_label(tr(self.state, "power"))
-        self.note_kicker.set_label(tr(self.state, "note_title"))
-        self.note_body.set_label(self.state.get("note_text", ""))
-        self.next_btn.set_child(make_svg_image("next", "light" if self.is_dark() else "dark", 14))
         self.update_tick()
         return True
 
@@ -892,53 +1418,114 @@ class NothingDesktopShell(Gtk.Application):
     def update_tick(self):
         now = datetime.datetime.now()
         lang = self.state.get("language", "ru")
-        mon_s, day_s, week_s, _full = format_date_parts(now, lang)
-        self.hero_clock_lbl.set_label(now.strftime("%H:%M"))
-        self.cal_month.set_label(mon_s)
-        self.cal_day.set_label(day_s)
-        self.cal_week.set_label(week_s)
+        accent = self.state.get("accent", "#d71921")
+        mon_s, day_s, week_s, full_date = format_date_parts(now, lang)
+        short_wk = (["ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС"] if lang == "ru" else ["MO", "TU", "WE", "TH", "FR", "SA", "SU"])[now.weekday()]
 
-        cpu = self.read_cpu_percent()
-        ram_pct, ram_str = self.read_mem_info()
-        is_laptop = self._hw_cache.get("effective", "laptop") == "laptop"
+        if "analog" in self.clock_refs:
+            self.clock_refs["analog"].update(now, self.is_dark(), accent)
+        if "hr" in self.clock_refs:
+            self.clock_refs["hr"].set_label(now.strftime("%H"))
+        if "min" in self.clock_refs:
+            self.clock_refs["min"].set_label(now.strftime("%M"))
+        if "full" in self.clock_refs:
+            self.clock_refs["full"].set_label(now.strftime("%H:%M"))
+        if "date" in self.clock_refs:
+            self.clock_refs["date"].set_label(full_date.replace(", ", " · "))
+        if "short_date" in self.clock_refs:
+            self.clock_refs["short_date"].set_label(f"{short_wk} {day_s}")
+        if "weekday" in self.clock_refs:
+            self.clock_refs["weekday"].set_label(week_s)
+        if "day_month" in self.clock_refs:
+            self.clock_refs["day_month"].set_label(f"{day_s} {mon_s}")
+        if "sec" in self.clock_refs:
+            self.clock_refs["sec"].set_label(f"● {now.strftime('%S')}")
 
-        self.uptime_lbl.set_label(self.read_uptime())
-        self.cpu_val.set_label(f"{int(round(cpu))}%")
-        self.ram_val.set_label(ram_str)
-        if is_laptop:
-            bat, st = self.read_battery()
-            self.pwr_lbl.set_label(tr(self.state, "power"))
-            self.bat_val.set_label(f"{bat}% {st}")
-            self.conn_sub.set_label(f"{self._profile_cache} · {bat}%")
-        else:
-            temp = self.read_cpu_temp()
-            self.pwr_lbl.set_label("Температура" if lang == "ru" else "Temp")
-            self.bat_val.set_label(f"{temp}°C · ПК" if lang == "ru" else f"{temp}°C · PC")
-            self.conn_sub.set_label(f"ПК · {self._profile_cache}" if lang == "ru" else f"PC · {self._profile_cache}")
-        seg_key = (int(round(cpu)), int(round(ram_pct)), self.is_dark(), self.state.get("accent", "#d71921"))
-        if seg_key != self._last_seg_key:
-            self._last_seg_key = seg_key
-            self.seg_bar.set_values(
-                max(0.10, cpu / 100.0),
-                max(0.16, ram_pct / 100.0),
-                self.is_dark(),
-                self.state.get("accent", "#d71921"),
-            )
+        if "month" in self.cal_refs:
+            self.cal_refs["month"].set_label(mon_s)
+        if "day" in self.cal_refs:
+            self.cal_refs["day"].set_label(day_s)
+        if "week" in self.cal_refs:
+            self.cal_refs["week"].set_label(short_wk if self.cal_refs.get("short_week") else week_s)
+        if "week_dots" in self.cal_refs:
+            wd = now.weekday()
+            for idx, dl in enumerate(self.cal_refs["week_dots"]):
+                dl.remove_css_class("cal-dot-day")
+                dl.remove_css_class("cal-dot-today")
+                dl.add_css_class("cal-dot-today" if idx == wd else "cal-dot-day")
 
-        status, artist, title = self._media_cache
-        self.track_lbl.set_label(title)
-        self.artist_lbl.set_label(artist)
-        inv = "dark" if self.is_dark() else "light"
-        play_key = (status == "Playing", inv)
-        if play_key != self._last_play_key:
-            self._last_play_key = play_key
-            self.play_btn.set_child(make_svg_image("pause" if status == "Playing" else "play", inv, 15))
-        for ico_key, dot in self._dock_dots.items():
-            active = ico_key in self._running_apps
-            if active and not dot.has_css_class("dock-dot-active"):
-                dot.add_css_class("dock-dot-active")
-            elif not active and dot.has_css_class("dock-dot-active"):
-                dot.remove_css_class("dock-dot-active")
+        if now.second % 2 == 0 or self._last_seg_key is None:
+            cpu = self.read_cpu_percent()
+            ram_pct, ram_gb, ram_str = self.read_mem_info()
+            is_laptop = self._hw_cache.get("effective", "laptop") == "laptop"
+            uptime_str = self.read_uptime()
+            if is_laptop:
+                bat, st = self.read_battery()
+                aux_frac = bat / 100.0
+                aux_short = f"{bat}%"
+                aux_lbl = "ЗАРЯД" if lang == "ru" else "BAT"
+                aux_full = f"{bat}% {st}"
+                pwr_txt = tr(self.state, "power")
+            else:
+                temp = self.read_cpu_temp()
+                aux_frac = min(1.0, temp / 95.0)
+                aux_short = f"{temp}°"
+                aux_lbl = "ТЕМП" if lang == "ru" else "TEMP"
+                aux_full = f"{temp}°C · ПК" if lang == "ru" else f"{temp}°C · PC"
+                pwr_txt = "Температура" if lang == "ru" else "Temp"
+
+            act_mode = self.act_refs.get("mode")
+            if act_mode == "compact":
+                self.act_refs["line"].set_label(f"CPU {int(round(cpu))}%  ·  {ram_str}  ·  {aux_short}")
+            elif act_mode == "rings":
+                self.act_refs["uptime"].set_label(uptime_str)
+                seg_key = (int(round(cpu)), int(round(ram_pct)), aux_short, self.is_dark(), accent)
+                if seg_key != self._last_seg_key:
+                    self._last_seg_key = seg_key
+                    self.act_refs["rings"].set_metrics(
+                        [
+                            (cpu / 100.0, f"{int(round(cpu))}%", "CPU"),
+                            (ram_pct / 100.0, f"{ram_gb:.1f}", "ОЗУ ГБ" if lang == "ru" else "RAM GB"),
+                            (aux_frac, aux_short, aux_lbl),
+                        ],
+                        self.is_dark(),
+                        accent,
+                    )
+            elif act_mode == "bars":
+                self.act_refs["uptime"].set_label(uptime_str)
+                self.act_refs["cpu_val"].set_label(f"{int(round(cpu))}%")
+                self.act_refs["ram_val"].set_label(ram_str)
+                self.act_refs["pwr_lbl"].set_label(pwr_txt)
+                self.act_refs["bat_val"].set_label(aux_full)
+                seg_key = (int(round(cpu)), int(round(ram_pct)), self.is_dark(), accent)
+                if seg_key != self._last_seg_key:
+                    self._last_seg_key = seg_key
+                    self.act_refs["seg"].set_values(
+                        max(0.10, cpu / 100.0),
+                        max(0.16, ram_pct / 100.0),
+                        self.is_dark(),
+                        accent,
+                    )
+
+            if "vinyl" in self.media_refs:
+                self.media_refs["vinyl"].update(self.is_dark(), accent)
+
+            status, artist, title = self._media_cache
+            if "track" in self.media_refs:
+                self.media_refs["track"].set_label(title)
+                self.media_refs["artist"].set_label(artist)
+                inv = "dark" if self.is_dark() else "light"
+                play_key = (status == "Playing", inv)
+                if play_key != self._last_play_key:
+                    self._last_play_key = play_key
+                    self.media_refs["play"].set_child(make_svg_image("pause" if status == "Playing" else "play", inv, 15))
+
+            for ico_key, dot in self._dock_dots.items():
+                active = ico_key in self._running_apps
+                if active and not dot.has_css_class("dock-dot-active"):
+                    dot.add_css_class("dock-dot-active")
+                elif not active and dot.has_css_class("dock-dot-active"):
+                    dot.remove_css_class("dock-dot-active")
         return True
 
 

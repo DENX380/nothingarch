@@ -563,9 +563,9 @@ class SettingsStudio(Gtk.Application):
         sec_dock.append(dock_auto_row)
 
         font_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        for fid, flbl in (("Doto", "Шрифт Doto"), ("Inter", "Шрифт Inter"), ("JetBrainsMono Nerd Font", "JetBrains Mono")):
+        for fid, flbl in (("Inter", "Шрифт Inter"), ("JetBrainsMono Nerd Font", "JetBrains Mono"), ("Doto", "Точечный Doto")):
             fb = Gtk.Button(label=flbl)
-            fb.add_css_class("cc-chip-on" if self.state.get("clock_font", "Doto") == fid else "cc-chip")
+            fb.add_css_class("cc-chip-on" if self.state.get("clock_font", "Inter") == fid else "cc-chip")
             fb.set_hexpand(True)
             fb.connect("clicked", lambda _b, x=fid: self.update_and_rebuild("clock_font", x))
             font_row.append(fb)
@@ -738,9 +738,75 @@ class SettingsStudio(Gtk.Application):
         return page
 
     def build_widgets_page(self) -> Gtk.Box:
-        page = self.make_page("Рабочий стол и виджеты", "Прозрачность, стиль подложки, скругление, пресеты и свободное перемещение виджетов")
+        page = self.make_page("Виджеты и часы", "Стиль часов, вариации карточек Nothing OS, прозрачность и раскладка")
 
-        sec_style = self.make_section("ПРОЗРАЧНОСТЬ И СТИЛЬ ВИДЖЕТОВ")
+        sec_var = self.make_section("СТИЛЬ ЧАСОВ И ВАРИАЦИИ ВИДЖЕТОВ NOTHING")
+
+        def _add_variant_group(title: str, state_key: str, default_val: str, opts: list):
+            lbl = Gtk.Label(label=title, xalign=0)
+            lbl.add_css_class("w-row-text")
+            sec_var.append(lbl)
+            cur = self.state.get(state_key, default_val)
+            if len(opts) > 3:
+                grid = Gtk.Grid()
+                grid.set_column_spacing(8)
+                grid.set_row_spacing(8)
+                grid.set_column_homogeneous(True)
+                for idx, (oid, olbl) in enumerate(opts):
+                    b = Gtk.Button(label=olbl)
+                    b.add_css_class("cc-chip-on" if cur == oid else "cc-chip")
+                    b.connect("clicked", lambda _b, k=state_key, v=oid: self.update_and_rebuild(k, v))
+                    grid.attach(b, idx % 3, idx // 3, 1, 1)
+                sec_var.append(grid)
+            else:
+                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                for oid, olbl in opts:
+                    b = Gtk.Button(label=olbl)
+                    b.add_css_class("cc-chip-on" if cur == oid else "cc-chip")
+                    b.set_hexpand(True)
+                    b.connect("clicked", lambda _b, k=state_key, v=oid: self.update_and_rebuild(k, v))
+                    row.append(b)
+                sec_var.append(row)
+
+        _add_variant_group(
+            "Часы на рабочем столе",
+            "clock_style",
+            "editorial",
+            [
+                ("editorial", "Nothing 3.0"),
+                ("analog", "Аналоговый круг"),
+                ("stacked", "Вертикальные"),
+                ("pill", "Капсула + дата"),
+                ("dot", "Точечный Doto"),
+            ],
+        )
+        _add_variant_group(
+            "Календарь",
+            "calendar_style",
+            "card",
+            [("card", "Карточка"), ("circle", "Круг Nothing"), ("matrix", "Сетка недели")],
+        )
+        _add_variant_group(
+            "Подключение (Wi-Fi / Bluetooth)",
+            "connect_style",
+            "circles",
+            [("circles", "Круглые кнопки"), ("pills", "Пилюли"), ("compact", "Минимализм")],
+        )
+        _add_variant_group(
+            "Медиаплеер",
+            "media_style",
+            "vinyl",
+            [("vinyl", "Винил Nothing"), ("card", "Карточка"), ("pill", "Капсула")],
+        )
+        _add_variant_group(
+            "Активность системы",
+            "activity_style",
+            "rings",
+            [("rings", "Кольца Nothing"), ("bars", "Шкала"), ("compact", "Компактная строка")],
+        )
+        page.append(sec_var)
+
+        sec_style = self.make_section("ПРОЗРАЧНОСТЬ И ПОВЕРХНОСТЬ ВИДЖЕТОВ")
         surf_grid = Gtk.Grid()
         surf_grid.set_column_spacing(8)
         surf_grid.set_row_spacing(8)

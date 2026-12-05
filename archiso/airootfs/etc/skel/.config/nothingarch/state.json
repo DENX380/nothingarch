@@ -10,7 +10,12 @@
   "gaps_out": 12,
   "bar_style": "island",
   "dock_visible": true,
-  "clock_font": "Doto",
+  "clock_font": "Inter",
+  "clock_style": "editorial",
+  "calendar_style": "card",
+  "connect_style": "circles",
+  "media_style": "vinyl",
+  "activity_style": "rings",
   "language": "ru",
   "kb_toggle": "grp:alt_shift_toggle",
   "device_mode": "auto",
@@ -24,13 +29,13 @@
   "mouse_sensitivity": 0.0,
   "lid_action": "smart",
   "sound_enabled": false,
-  "note_text": "Добро пожаловать в NothingArch 3.5\nSuper + , — Настройки системы\nSuper + Shift + D — Перемещение виджетов",
+  "note_text": "Super + , — Настройки\nSuper + Space — Приложения\nSuper + Shift + D — Виджеты",
   "widgets": {
-    "clock": { "enabled": true, "x": 488, "y": 76 },
+    "clock": { "enabled": true, "x": 513, "y": 68 },
     "calendar": { "enabled": true, "x": 24, "y": 62 },
     "connect": { "enabled": true, "x": 162, "y": 62 },
-    "media": { "enabled": true, "x": 24, "y": 208 },
-    "activity": { "enabled": true, "x": 24, "y": 346 },
-    "note": { "enabled": false, "x": 1044, "y": 62 }
+    "media": { "enabled": true, "x": 24, "y": 214 },
+    "activity": { "enabled": true, "x": 1022, "y": 62 },
+    "note": { "enabled": true, "x": 1022, "y": 236 }
   }
 }

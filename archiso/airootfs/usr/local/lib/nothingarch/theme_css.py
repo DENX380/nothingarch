@@ -111,28 +111,28 @@ STYLE_PRESETS = {
 
 LAYOUT_PRESETS = {
     "classic": {
-        "clock": {"enabled": True, "x": 488, "y": 76},
+        "clock": {"enabled": True, "x": 513, "y": 68},
         "calendar": {"enabled": True, "x": 24, "y": 62},
         "connect": {"enabled": True, "x": 162, "y": 62},
-        "media": {"enabled": True, "x": 24, "y": 216},
-        "activity": {"enabled": True, "x": 24, "y": 358},
-        "note": {"enabled": False, "x": 1044, "y": 62},
+        "media": {"enabled": True, "x": 24, "y": 214},
+        "activity": {"enabled": True, "x": 1022, "y": 62},
+        "note": {"enabled": True, "x": 1022, "y": 236},
     },
     "minimal": {
-        "clock": {"enabled": True, "x": 488, "y": 96},
+        "clock": {"enabled": True, "x": 513, "y": 96},
         "calendar": {"enabled": True, "x": 24, "y": 62},
         "connect": {"enabled": False, "x": 162, "y": 62},
-        "media": {"enabled": False, "x": 24, "y": 208},
-        "activity": {"enabled": False, "x": 24, "y": 346},
-        "note": {"enabled": False, "x": 1044, "y": 62},
+        "media": {"enabled": False, "x": 24, "y": 214},
+        "activity": {"enabled": False, "x": 1022, "y": 62},
+        "note": {"enabled": False, "x": 1022, "y": 236},
     },
     "studio": {
-        "clock": {"enabled": True, "x": 488, "y": 72},
+        "clock": {"enabled": True, "x": 513, "y": 68},
         "calendar": {"enabled": True, "x": 24, "y": 62},
         "connect": {"enabled": True, "x": 162, "y": 62},
-        "media": {"enabled": True, "x": 24, "y": 208},
+        "media": {"enabled": True, "x": 24, "y": 214},
         "activity": {"enabled": True, "x": 1022, "y": 62},
-        "note": {"enabled": True, "x": 1044, "y": 258},
+        "note": {"enabled": True, "x": 1022, "y": 236},
     },
 }
 
@@ -175,7 +175,12 @@ DEFAULT_STATE = {
     "agent_auto_unload": True,
     "agent_autonomy": "smart",
     "agent_model": "qwen2.5:3b",
-    "clock_font": "Doto",
+    "clock_font": "Inter",
+    "clock_style": "editorial",
+    "calendar_style": "card",
+    "connect_style": "circles",
+    "media_style": "vinyl",
+    "activity_style": "rings",
     "language": "ru",
     "kb_toggle": "grp:alt_shift_toggle",
     "device_mode": "auto",
@@ -391,7 +396,7 @@ def build_gtk_css(state: dict) -> str:
     w_bop = max(0.0, min(0.65, float(state.get("widget_border_opacity", 0.26))))
     w_surf = state.get("widget_surface", "glass")
     rad = max(10, min(32, int(state.get("rounding", 22))))
-    clock_font = state.get("clock_font", "Doto")
+    clock_font = state.get("clock_font", "Inter")
     low_end = bool(state.get("low_end_mode", False))
     anim_on = bool(state.get("animations_enabled", True)) and not low_end
     dock_mag = bool(state.get("dock_magnify", True)) and anim_on
@@ -480,35 +485,184 @@ window {{
 }}
 
 .hero-clock {{
-    font-family: "{clock_font}", "Doto", monospace;
-    font-size: 92px;
-    font-weight: 900;
+    font-family: "{clock_font}", "Inter", sans-serif;
+    font-size: 86px;
+    font-weight: 800;
     color: {fg};
-    letter-spacing: 4px;
+    letter-spacing: -2px;
     text-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
 }}
 
-.cc-clock {{
-    font-family: "{clock_font}", "Doto", monospace;
-    font-size: 38px;
-    font-weight: 900;
+.hero-clock-hr {{
+    font-family: "{clock_font}", "Inter", sans-serif;
+    font-size: 88px;
+    font-weight: 800;
     color: {fg};
-    letter-spacing: 2px;
+    letter-spacing: -3px;
+    text-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
 }}
 
-.cc-sec {{
-    font-family: "{clock_font}", "Doto", monospace;
-    font-size: 16px;
+.hero-clock-sep {{
+    font-family: "{clock_font}", "Inter", sans-serif;
+    font-size: 74px;
     font-weight: 700;
+    color: {accent};
+    margin: 0 2px 8px 2px;
+    text-shadow: 0 4px 18px rgba({ar}, {ag}, {ab}, 0.45);
+}}
+
+.hero-clock-min {{
+    font-family: "{clock_font}", "Inter", sans-serif;
+    font-size: 88px;
+    font-weight: 300;
+    color: {fg};
+    letter-spacing: -3px;
+    text-shadow: 0 8px 28px rgba(0, 0, 0, 0.24);
+}}
+
+.hero-clock-date {{
+    font-family: "Inter", sans-serif;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 2.2px;
     color: {dim};
 }}
 
-.pm-clock {{
-    font-family: "{clock_font}", "Doto", monospace;
-    font-size: 56px;
-    font-weight: 900;
+.hero-clock-dot {{
+    font-family: "Doto", monospace;
+    font-size: 76px;
+    font-weight: 800;
     color: {fg};
-    letter-spacing: 3px;
+    letter-spacing: 2px;
+    text-shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
+}}
+
+.hero-clock-stack-hr {{
+    font-family: "{clock_font}", "Inter", sans-serif;
+    font-size: 64px;
+    font-weight: 800;
+    color: {fg};
+    letter-spacing: -2px;
+}}
+
+.hero-clock-stack-min {{
+    font-family: "{clock_font}", "Inter", sans-serif;
+    font-size: 64px;
+    font-weight: 300;
+    color: {fg};
+    letter-spacing: -2px;
+}}
+
+.hero-clock-pill-time {{
+    font-family: "{clock_font}", "Inter", sans-serif;
+    font-size: 46px;
+    font-weight: 800;
+    color: {fg};
+    letter-spacing: -1.5px;
+}}
+
+.w-card-circle {{
+    background-image: {widget_grad};
+    border: 1px solid {w_border};
+    border-radius: 999px;
+    padding: 14px;
+    color: {fg};
+    box-shadow: {w_shadow};
+}}
+
+.w-card-tight {{
+    background-image: {widget_grad};
+    border: 1px solid {w_border};
+    border-radius: {w_rad}px;
+    padding: 12px 10px;
+    color: {fg};
+    box-shadow: {w_shadow};
+}}
+
+.w-card-pill {{
+    background-image: {widget_grad};
+    border: 1px solid {w_border};
+    border-radius: 999px;
+    padding: 12px 20px;
+    color: {fg};
+    box-shadow: {w_shadow};
+}}
+
+.w-vsep {{
+    min-width: 1px;
+    background-color: {border_outer};
+    margin: 6px 4px;
+}}
+
+button.conn-circle-on {{
+    background-image: none;
+    background-color: {pill_bg};
+    color: {pill_fg};
+    border: 1px solid {pill_bg};
+    border-radius: 999px;
+    min-width: 58px;
+    min-height: 58px;
+    padding: 0;
+    transition: background-color {tr_fast}, transform {tr_fast};
+}}
+
+button.conn-circle-off {{
+    background-image: none;
+    background-color: {card_bg};
+    color: {fg};
+    border: 1px solid {border_outer};
+    border-radius: 999px;
+    min-width: 58px;
+    min-height: 58px;
+    padding: 0;
+    transition: background-color {tr_fast}, border-color {tr_fast}, transform {tr_fast};
+}}
+
+button.conn-circle-off:hover {{
+    background-color: {card_hi};
+    border-color: {accent};
+}}
+
+button.conn-circle-on:active,
+button.conn-circle-off:active {{
+    transform: scale(0.94);
+}}
+
+.cal-dot-day {{
+    min-width: 7px;
+    min-height: 7px;
+    border-radius: 999px;
+    background-color: {card_hi};
+}}
+
+.cal-dot-today {{
+    min-width: 14px;
+    min-height: 7px;
+    border-radius: 999px;
+    background-color: {accent};
+}}
+
+.cc-clock {{
+    font-family: "{clock_font}", "Inter", sans-serif;
+    font-size: 36px;
+    font-weight: 800;
+    color: {fg};
+    letter-spacing: -1px;
+}}
+
+.cc-sec {{
+    font-family: "{clock_font}", "Inter", sans-serif;
+    font-size: 15px;
+    font-weight: 600;
+    color: {accent};
+}}
+
+.pm-clock {{
+    font-family: "{clock_font}", "Inter", sans-serif;
+    font-size: 66px;
+    font-weight: 300;
+    color: {fg};
+    letter-spacing: -2px;
 }}
 
 .w-card {{

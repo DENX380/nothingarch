@@ -11,47 +11,61 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/monochrome.png" alt="Монохром 09" />
-      <br /><sub><b>Обои «09 Монохром» и виджеты</b></sub>
+      <img src="docs/screenshots/monochrome.png" alt="Аналоговые часы и Монохром 09" />
+      <br /><sub><b>Аналоговый циферблат, круглый календарь и «09 Монохром»</b></sub>
     </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/widgets-stacked.png" alt="Вертикальные часы и 7-точечный календарь" />
+      <br /><sub><b>Вертикальные часы Nothing 3.0 и 7-точечный календарь</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/widgets-dune-pill.png" alt="Капсульные часы и обои Дюна" />
+      <br /><sub><b>Капсульные часы, винил-плеер, кольца активности и «10 Дюна»</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/settings-widgets.png" alt="Выбор стилей часов и виджетов" />
+      <br /><sub><b>Настройки часов и вариаций виджетов Nothing OS</b></sub>
+    </td>
+  </tr>
+  <tr>
     <td align="center" width="50%">
       <img src="docs/screenshots/control-center.png" alt="Центр управления" />
       <br /><sub><b>Центр управления (Super + A)</b></sub>
     </td>
-  </tr>
-  <tr>
     <td align="center" width="50%">
       <img src="docs/screenshots/settings-animations.png" alt="Настройки анимаций" />
       <br /><sub><b>Настройки анимаций и режим для слабых ПК</b></sub>
     </td>
+  </tr>
+  <tr>
     <td align="center" width="50%">
       <img src="docs/screenshots/settings-appearance.png" alt="Внешний вид и акценты" />
       <br /><sub><b>Готовые образы и 9 цветовых акцентов</b></sub>
     </td>
-  </tr>
-  <tr>
     <td align="center" width="50%">
       <img src="docs/screenshots/terminal.png" alt="Терминал Foot и Fastfetch" />
       <br /><sub><b>Терминал Foot, Zsh, Starship и Glyph Fastfetch</b></sub>
     </td>
+  </tr>
+  <tr>
     <td align="center" width="50%">
       <img src="docs/screenshots/files.png" alt="Файлы Nautilus" />
       <br /><sub><b>Файловый менеджер (Nautilus GTK4)</b></sub>
     </td>
-  </tr>
-  <tr>
     <td align="center" width="50%">
       <img src="docs/screenshots/store.png" alt="Магазин приложений" />
       <br /><sub><b>Магазин приложений (Arch Repo + Flathub + виджеты)</b></sub>
     </td>
+  </tr>
+  <tr>
     <td align="center" width="50%">
       <img src="docs/screenshots/launcher.png" alt="Лаунчер Rofi" />
       <br /><sub><b>Лаунчер приложений (Rofi)</b></sub>
     </td>
-  </tr>
-  <tr>
-    <td align="center" colspan="2">
-      <img src="docs/screenshots/powermenu.png" alt="Меню питания" width="75%" />
+    <td align="center" width="50%">
+      <img src="docs/screenshots/powermenu.png" alt="Меню питания" />
       <br /><sub><b>Меню питания (Super + Shift + E)</b></sub>
     </td>
   </tr>

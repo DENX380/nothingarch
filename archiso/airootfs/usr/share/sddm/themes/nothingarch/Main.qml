@@ -187,9 +187,10 @@ Rectangle {
                 Text {
                     id: clockLabel
                     text: "00:00"
-                    font.family: dotoFont.name
-                    font.pixelSize: Math.round(80 * root.uiScale)
-                    font.bold: true
+                    font.family: "Inter"
+                    font.pixelSize: Math.round(82 * root.uiScale)
+                    font.weight: Font.ExtraBold
+                    font.letterSpacing: -2
                     color: root.fgPrimary
                 }
 
