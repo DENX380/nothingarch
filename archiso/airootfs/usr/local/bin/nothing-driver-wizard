@@ -1,0 +1,468 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+os.environ.setdefault("GSK_RENDERER", "cairo")
+sys.path.insert(0, "/usr/local/lib/nothingarch")
+
+
+def _run_text(cmd: list) -> str:
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=2.5)
+        if r.returncode == 0:
+            return r.stdout
+    except Exception:
+        pass
+    return ""
+
+
+def probe_hardware_drivers() -> tuple:
+    pci = _run_text(["lspci"]).lower()
+    usb = _run_text(["lsusb"]).lower()
+    cpu = _run_text(["lscpu"]).lower()
+    dmi = ""
+    for p in ("/sys/class/dmi/id/product_name", "/sys/class/dmi/id/sys_vendor"):
+        try:
+            dmi += " " + Path(p).read_text(encoding="utf-8", errors="ignore").lower()
+        except Exception:
+            pass
+
+    has_intel_cpu = "genuineintel" in cpu or "intel" in cpu
+    has_amd_cpu = "authenticamd" in cpu or "amd " in cpu
+    has_nvidia = "nvidia" in pci
+    has_amd_gpu = any(k in pci for k in ("amd/ati", "radeon"))
+    has_intel_gpu = ("intel" in pci) and any(k in pci for k in ("vga", "display", "3d", "uhd", "iris", "arc"))
+    has_vm = any(k in (pci + dmi) for k in ("virtualbox", "vmware", "qemu", "virtio", "bochs", "hyper-v"))
+    has_wifi = any(k in (pci + usb) for k in ("network controller", "wireless", "wi-fi", "iwlwifi", "realtek", "atheros", "mediatek", "broadcom"))
+    has_bt = "bluetooth" in (usb + pci) or Path("/sys/class/bluetooth").exists()
+    has_laptop = Path("/sys/class/power_supply/BAT0").exists() or Path("/sys/class/power_supply/BAT1").exists()
+    has_fp = any(k in usb for k in ("fingerprint", "goodix", "synaptics", "elan", "validity"))
+    has_tb = "thunderbolt" in pci
+
+    summary = []
+    if has_intel_cpu:
+        summary.append("CPU: Intel")
+    elif has_amd_cpu:
+        summary.append("CPU: AMD")
+    if has_nvidia:
+        summary.append("GPU: NVIDIA")
+    if has_amd_gpu:
+        summary.append("GPU: AMD Radeon")
+    if has_intel_gpu:
+        summary.append("GPU: Intel")
+    if has_vm:
+        summary.append("Среда: Виртуальная машина")
+    if has_wifi:
+        summary.append("Wi-Fi адаптер")
+    if has_bt:
+        summary.append("Bluetooth")
+
+    bundles = [
+        {
+            "id": "cpu_intel",
+            "category": "Процессор",
+            "name": "Микрокод Intel (intel-ucode)",
+            "desc": "Обновления стабильности и безопасности процессоров Intel",
+            "packages": ["intel-ucode"],
+            "services": [],
+            "size_mb": 12,
+            "detected": has_intel_cpu,
+            "essential": has_intel_cpu,
+            "selected": has_intel_cpu,
+        },
+        {
+            "id": "cpu_amd",
+            "category": "Процессор",
+            "name": "Микрокод AMD (amd-ucode)",
+            "desc": "Обновления стабильности и энергоэффективности Ryzen / EPYC",
+            "packages": ["amd-ucode"],
+            "services": [],
+            "size_mb": 4,
+            "detected": has_amd_cpu,
+            "essential": has_amd_cpu,
+            "selected": has_amd_cpu,
+        },
+        {
+            "id": "gpu_nvidia",
+            "category": "Видеокарта (GPU)",
+            "name": "Драйвер NVIDIA Open + Wayland",
+            "desc": "Аппаратное ускорение GeForce RTX/GTX, Vulkan и egl-wayland",
+            "packages": ["nvidia-open-dkms", "nvidia-utils", "egl-wayland"],
+            "services": [],
+            "size_mb": 215,
+            "detected": has_nvidia,
+            "essential": has_nvidia,
+            "selected": has_nvidia,
+        },
+        {
+            "id": "gpu_amd",
+            "category": "Видеокарта (GPU)",
+            "name": "Драйвер AMD Radeon (Mesa + Vulkan)",
+            "desc": "Открытый стек RADV Vulkan и аппаратное видеодекодирование VA-API",
+            "packages": ["mesa", "vulkan-radeon", "libva-mesa-driver"],
+            "services": [],
+            "size_mb": 92,
+            "detected": has_amd_gpu,
+            "essential": has_amd_gpu,
+            "selected": has_amd_gpu,
+        },
+        {
+            "id": "gpu_intel",
+            "category": "Видеокарта (GPU)",
+            "name": "Драйвер Intel Iris / Arc (Mesa + VA-API)",
+            "desc": "Ускорение Hyprland, Vulkan ANV и видеокодеки Intel QuickSync",
+            "packages": ["mesa", "vulkan-intel", "intel-media-driver"],
+            "services": [],
+            "size_mb": 88,
+            "detected": has_intel_gpu,
+            "essential": has_intel_gpu,
+            "selected": has_intel_gpu,
+        },
+        {
+            "id": "gpu_vm",
+            "category": "Видеокарта (GPU)",
+            "name": "Гостевые драйверы VirtualBox / QEMU",
+            "desc": "Авторазрешение экрана, общий буфер обмена и плавный курсор в ВМ",
+            "packages": ["virtualbox-guest-utils", "qemu-guest-agent", "spice-vdagent"],
+            "services": ["vboxservice.service"],
+            "size_mb": 18,
+            "detected": has_vm,
+            "essential": has_vm,
+            "selected": has_vm,
+        },
+        {
+            "id": "wifi_fw",
+            "category": "Сеть и Bluetooth",
+            "name": "Прошивки Wi-Fi и Ethernet (linux-firmware)",
+            "desc": "Поддержка адаптеров Intel AX, Realtek, MediaTek и Atheros",
+            "packages": ["linux-firmware", "iwd"],
+            "services": ["NetworkManager.service"],
+            "size_mb": 340,
+            "detected": has_wifi or True,
+            "essential": True,
+            "selected": True,
+        },
+        {
+            "id": "bt_nothing",
+            "category": "Сеть и Bluetooth",
+            "name": "Bluetooth и Nothing Ear RFCOMM",
+            "desc": "Стек BlueZ для наушников Nothing Ear, CMF Watch и авторазблокировки",
+            "packages": ["bluez", "bluez-utils"],
+            "services": ["bluetooth.service"],
+            "size_mb": 14,
+            "detected": has_bt,
+            "essential": False,
+            "selected": has_bt,
+        },
+        {
+            "id": "audio_sof",
+            "category": "Аудио",
+            "name": "Аудиостек PipeWire + SOF Firmware",
+            "desc": "Низкая задержка звука и микрофоны современных ноутбуков",
+            "packages": ["pipewire", "wireplumber", "sof-firmware"],
+            "services": [],
+            "size_mb": 26,
+            "detected": True,
+            "essential": True,
+            "selected": True,
+        },
+        {
+            "id": "printers",
+            "category": "Периферия (опционально)",
+            "name": "Поддержка принтеров (CUPS)",
+            "desc": "Печать по USB и Wi-Fi — можно отключить, если принтер не нужен",
+            "packages": ["cups", "system-config-printer"],
+            "services": ["cups.service"],
+            "size_mb": 42,
+            "detected": False,
+            "essential": False,
+            "selected": False,
+        },
+        {
+            "id": "fingerprint",
+            "category": "Периферия (опционально)",
+            "name": "Сканер отпечатков пальцев (fprintd)",
+            "desc": "Вход в систему и подтверждение sudo по отпечатку пальца",
+            "packages": ["fprintd"],
+            "services": ["fprintd.service"],
+            "size_mb": 9,
+            "detected": has_fp,
+            "essential": False,
+            "selected": has_fp,
+        },
+        {
+            "id": "gamepad",
+            "category": "Периферия (опционально)",
+            "name": "Геймпады Xbox / DualSense / Nintendo",
+            "desc": "Udev-правила и виброотклик для игровых контроллеров в Steam",
+            "packages": ["game-devices-udev"],
+            "services": [],
+            "size_mb": 2,
+            "detected": False,
+            "essential": False,
+            "selected": False,
+        },
+        {
+            "id": "thunderbolt",
+            "category": "Периферия (опционально)",
+            "name": "Thunderbolt и док-станции (bolt)",
+            "desc": "Авторизация внешних GPU, мониторов и доков USB4 / Thunderbolt",
+            "packages": ["bolt"],
+            "services": ["bolt.service"],
+            "size_mb": 4,
+            "detected": has_tb or has_laptop,
+            "essential": False,
+            "selected": has_tb,
+        },
+    ]
+    return bundles, summary
+
+
+def build_selection_payload(bundles: list) -> dict:
+    selected_pkgs = []
+    enabled_services = []
+    disabled_services = []
+    selected_ids = []
+    skipped_ids = []
+    for b in bundles:
+        if b["selected"]:
+            selected_ids.append(b["id"])
+            for p in b["packages"]:
+                if p not in selected_pkgs:
+                    selected_pkgs.append(p)
+            for s in b["services"]:
+                if s not in enabled_services:
+                    enabled_services.append(s)
+        else:
+            skipped_ids.append(b["id"])
+            for s in b["services"]:
+                if s not in disabled_services:
+                    disabled_services.append(s)
+    return {
+        "selected_ids": selected_ids,
+        "skipped_ids": skipped_ids,
+        "packages": selected_pkgs,
+        "enable_services": enabled_services,
+        "disable_services": [s for s in disabled_services if s not in enabled_services],
+    }
+
+
+def apply_live_packages(payload: dict) -> None:
+    pkgs = payload.get("packages", [])
+    if not pkgs:
+        return
+    cmd = f"pkexec pacman -Sy --needed --noconfirm {' '.join(pkgs)}"
+    subprocess.Popen(["nothing-terminal", "--title", "Установка драйверов NothingArch", "-e", "sh", "-c", f"{cmd}; echo; read -p 'Готово. Нажмите Enter...' _"])
+
+
+def run_tui(bundles: list, summary: list, output_json: str, installer: bool) -> int:
+    while True:
+        print("\n=== NOTHINGARCH 3.5 // МАСТЕР ДРАЙВЕРОВ ОБОРУДОВАНИЯ ===")
+        print("Обнаружено:", ", ".join(summary) if summary else "Стандартная платформа x86_64")
+        print("Введите номер драйвера, чтобы включить/отключить, 'r' — рекомендуемые, 'b' — базовые, 'y' — применить:\n")
+        for idx, b in enumerate(bundles, 1):
+            mark = "[x]" if b["selected"] else "[ ]"
+            det = " (ОБНАРУЖЕНО)" if b["detected"] else ""
+            print(f" {idx:2d}. {mark} {b['name']} [{b['size_mb']} МБ]{det}")
+        choice = input("\nВыбор (номер / r / b / y): ").strip().lower()
+        if choice == "y" or choice == "":
+            break
+        if choice == "r":
+            for b in bundles:
+                b["selected"] = bool(b["detected"] or b["essential"])
+        elif choice == "b":
+            for b in bundles:
+                b["selected"] = bool(b["essential"])
+        elif choice.isdigit():
+            i = int(choice) - 1
+            if 0 <= i < len(bundles):
+                bundles[i]["selected"] = not bundles[i]["selected"]
+
+    payload = build_selection_payload(bundles)
+    if output_json:
+        Path(output_json).write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    elif not installer:
+        apply_live_packages(payload)
+    return 0
+
+
+def run_gui(bundles: list, summary: list, output_json: str, installer: bool) -> int:
+    import gi
+
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
+    from gi.repository import Gdk, Gtk
+    from theme_css import build_gtk_css, load_state
+
+    class DriverWizardApp(Gtk.Application):
+        def __init__(self):
+            super().__init__(application_id="org.nothingarch.drivers")
+            self.state = load_state()
+            self.css_provider = Gtk.CssProvider()
+            self.window = None
+            self.confirmed = False
+
+        def do_activate(self):
+            if self.window is not None:
+                self.window.present()
+                return
+            self.css_provider.load_from_string(build_gtk_css(self.state))
+            Gtk.StyleContext.add_provider_for_display(
+                Gdk.Display.get_default(),
+                self.css_provider,
+                Gtk.STYLE_PROVIDER_PRIORITY_USER,
+            )
+            self.window = Gtk.ApplicationWindow(application=self)
+            self.window.set_title("Драйверы оборудования")
+            self.window.set_default_size(900, 555)
+            self.window.add_css_class("hub-window")
+            self.rebuild_ui()
+            self.window.present()
+
+        def rebuild_ui(self):
+            root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+            root.set_margin_top(20)
+            root.set_margin_bottom(18)
+            root.set_margin_start(22)
+            root.set_margin_end(22)
+
+            top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            tcol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            tcol.set_hexpand(True)
+            title = Gtk.Label(
+                label="Установка драйверов для вашего устройства" if installer else "Мастер драйверов оборудования",
+                xalign=0,
+            )
+            title.add_css_class("hub-page-title")
+            sub = Gtk.Label(
+                label="Автоматически определены компоненты ПК. Вы можете снять галочки с ненужных драйверов.",
+                xalign=0,
+            )
+            sub.add_css_class("w-sub")
+            tcol.append(title)
+            tcol.append(sub)
+            top.append(tcol)
+            root.append(top)
+
+            preset_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            b_rec = Gtk.Button(label="Рекомендуемые под моё железо")
+            b_rec.add_css_class("cc-chip-on")
+            b_rec.connect("clicked", lambda _b: self.apply_preset("recommended"))
+            b_min = Gtk.Button(label="Только базовые (минимум)")
+            b_min.add_css_class("cc-chip")
+            b_min.connect("clicked", lambda _b: self.apply_preset("minimal"))
+            b_all = Gtk.Button(label="Выбрать все")
+            b_all.add_css_class("cc-chip")
+            b_all.connect("clicked", lambda _b: self.apply_preset("all"))
+            preset_row.append(b_rec)
+            preset_row.append(b_min)
+            preset_row.append(b_all)
+            root.append(preset_row)
+
+            sc = Gtk.ScrolledWindow()
+            sc.set_vexpand(True)
+            sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            lst = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+
+            for b in bundles:
+                card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+                card.add_css_class("hub-section")
+                info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                info.set_hexpand(True)
+                tag = " • ОБНАРУЖЕНО" if b["detected"] else " • ОПЦИОНАЛЬНО"
+                head = Gtk.Label(label=f"{b['category'].upper()}{tag} • ~{b['size_mb']} МБ", xalign=0)
+                head.add_css_class("cal-month" if b["detected"] else "w-kicker")
+                nm = Gtk.Label(label=b["name"], xalign=0)
+                nm.add_css_class("w-row-text")
+                ds = Gtk.Label(label=b["desc"], xalign=0, wrap=True)
+                ds.add_css_class("w-sub")
+                info.append(head)
+                info.append(nm)
+                info.append(ds)
+
+                sw = Gtk.Switch()
+                sw.set_valign(Gtk.Align.CENTER)
+                sw.set_active(bool(b["selected"]))
+                sw.connect("state-set", lambda _s, act, item=b: self.toggle_item(item, act))
+                card.append(info)
+                card.append(sw)
+                lst.append(card)
+
+            sc.set_child(lst)
+            root.append(sc)
+
+            total_sel = sum(1 for b in bundles if b["selected"])
+            total_mb = sum(b["size_mb"] for b in bundles if b["selected"])
+            foot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            stat = Gtk.Label(label=f"Выбрано наборов: {total_sel} из {len(bundles)} • Объём: ~{total_mb} МБ", xalign=0)
+            stat.add_css_class("w-row-text")
+            stat.set_hexpand(True)
+            skip_btn = Gtk.Button(label="Пропустить" if installer else "Закрыть")
+            skip_btn.add_css_class("cc-chip")
+            skip_btn.connect("clicked", lambda _b: self.window.close())
+            go_btn = Gtk.Button(label="Продолжить установку" if installer else "Установить выбранные драйверы")
+            go_btn.add_css_class("cc-chip-on")
+            go_btn.connect("clicked", lambda _b: self.confirm_and_exit())
+            foot.append(stat)
+            foot.append(skip_btn)
+            foot.append(go_btn)
+            root.append(foot)
+
+            self.window.set_child(root)
+
+        def toggle_item(self, item: dict, active: bool) -> bool:
+            item["selected"] = bool(active)
+            self.rebuild_ui()
+            return False
+
+        def apply_preset(self, mode: str) -> None:
+            for b in bundles:
+                if mode == "recommended":
+                    b["selected"] = bool(b["detected"] or b["essential"])
+                elif mode == "minimal":
+                    b["selected"] = bool(b["essential"])
+                else:
+                    b["selected"] = True
+            self.rebuild_ui()
+
+        def confirm_and_exit(self) -> None:
+            self.confirmed = True
+            payload = build_selection_payload(bundles)
+            if output_json:
+                Path(output_json).write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            elif not installer:
+                apply_live_packages(payload)
+            self.window.close()
+
+    app = DriverWizardApp()
+    app.run([])
+    if output_json and not Path(output_json).exists():
+        Path(output_json).write_text(json.dumps(build_selection_payload(bundles), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return 0
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="nothing-driver-wizard")
+    parser.add_argument("--installer", action="store_true")
+    parser.add_argument("--tui", action="store_true")
+    parser.add_argument("--probe", action="store_true")
+    parser.add_argument("--output-json", default="")
+    args = parser.parse_args()
+
+    bundles, summary = probe_hardware_drivers()
+    if args.probe:
+        print(json.dumps({"summary": summary, "bundles": bundles}, indent=2, ensure_ascii=False))
+        return
+
+    has_display = bool(os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"))
+    if args.tui or not has_display:
+        sys.exit(run_tui(bundles, summary, args.output_json, args.installer))
+    sys.exit(run_gui(bundles, summary, args.output_json, args.installer))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+INTERNAL="$(hyprctl monitors all 2>/dev/null | awk '/^Monitor eDP/{print $2; exit}')"
+INTERNAL="${INTERNAL:-eDP-1}"
+EXTERNAL="$(hyprctl monitors all 2>/dev/null | awk '/^Monitor / && $2 !~ /^eDP/{print $2; exit}')"
+
+if [[ "${1:-}" == "scale" && -n "${2:-}" ]]; then
+    hyprctl keyword monitor "${INTERNAL},preferred,auto,${2}" >/dev/null 2>&1 || true
+    exit 0
+fi
+
+MENU="Масштаб 100% (1.0x)\nМасштаб 125% (1.25x)\nМасштаб 150% (1.5x)\nМасштаб 200% (2.0x)\nРасширить экраны\nДублировать экраны\nТолько внешний монитор\nТолько экран ноутбука"
+CHOICE="$(printf '%b\n' "$MENU" | rofi -dmenu -p 'ДИСПЛЕЙ' -l 8)" || exit 0
+
+case "$CHOICE" in
+    "Масштаб 100% (1.0x)") hyprctl keyword monitor "${INTERNAL},preferred,auto,1" ;;
+    "Масштаб 125% (1.25x)") hyprctl keyword monitor "${INTERNAL},preferred,auto,1.25" ;;
+    "Масштаб 150% (1.5x)") hyprctl keyword monitor "${INTERNAL},preferred,auto,1.5" ;;
+    "Масштаб 200% (2.0x)") hyprctl keyword monitor "${INTERNAL},preferred,auto,2" ;;
+    "Расширить экраны")
+        hyprctl keyword monitor "${INTERNAL},preferred,auto,auto"
+        [[ -n "$EXTERNAL" ]] && hyprctl keyword monitor "${EXTERNAL},preferred,auto-right,auto"
+        ;;
+    "Дублировать экраны")
+        [[ -n "$EXTERNAL" ]] && hyprctl keyword monitor "${EXTERNAL},preferred,auto,1,mirror,${INTERNAL}"
+        ;;
+    "Только внешний монитор")
+        if [[ -n "$EXTERNAL" ]]; then
+            hyprctl keyword monitor "${EXTERNAL},preferred,auto,auto"
+            hyprctl keyword monitor "${INTERNAL},disable"
+        fi
+        ;;
+    "Только экран ноутбука")
+        hyprctl keyword monitor "${INTERNAL},preferred,auto,auto"
+        [[ -n "$EXTERNAL" ]] && hyprctl keyword monitor "${EXTERNAL},disable"
+        ;;
+esac

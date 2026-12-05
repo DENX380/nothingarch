@@ -1,0 +1,44 @@
+name: Build NothingArch ISO
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "archiso/**"
+      - "scripts/build-iso.sh"
+      - "tools/generate_assets.py"
+
+jobs:
+  build-iso:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free disk space on runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          df -h
+
+      - name: Build NothingArch Live ISO inside Arch Linux container
+        run: |
+          docker run --rm --privileged \
+            -v "${{ github.workspace }}:/workspace" \
+            -e OUT_DIR=/workspace/out \
+            archlinux:latest \
+            bash -euo pipefail -c '
+              pacman -Syu --noconfirm
+              pacman -S --noconfirm --needed archiso grub freetype2 dosfstools mtools squashfs-tools libisoburn rsync openssl python python-pillow python-numpy
+              bash /workspace/scripts/build-iso.sh
+            '
+
+      - name: Upload NothingArch ISO artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nothingarch-x86_64-iso
+          path: |
+            out/nothingarch-*.iso
+            out/nothingarch-*.iso.sha256
+          retention-days: 14

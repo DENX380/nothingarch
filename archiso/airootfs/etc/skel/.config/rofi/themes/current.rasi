@@ -1,0 +1,80 @@
+* {
+    bg: #0e1016c2;
+    surface: #ffffff18;
+    border-col: #ffffff38;
+    fg: #ffffff;
+    fg-muted: #9da3b0;
+    pill-bg: #ffffff;
+    pill-fg: #0a0b0e;
+    accent: #d71921;
+    background-color: transparent;
+    text-color: @fg;
+}
+
+window {
+    width: 740px;
+    border: 1px solid;
+    border-color: @border-col;
+    border-radius: 22px;
+    background-color: @bg;
+    padding: 20px;
+}
+
+mainbox {
+    spacing: 16px;
+    children: [ inputbar, listview ];
+}
+
+inputbar {
+    background-color: @surface;
+    border: 1px solid;
+    border-color: @border-col;
+    border-radius: 999px;
+    padding: 11px 20px;
+    children: [ entry ];
+}
+
+entry {
+    placeholder: "Поиск приложений...";
+    placeholder-color: @fg-muted;
+    vertical-align: 0.5;
+    font: "Inter 11";
+}
+
+listview {
+    columns: 5;
+    lines: 3;
+    flow: horizontal;
+    layout: vertical;
+    fixed-columns: true;
+    fixed-height: true;
+    spacing: 8px;
+    scrollbar: false;
+}
+
+element {
+    orientation: vertical;
+    spacing: 10px;
+    padding: 16px 8px 12px 8px;
+    border-radius: 18px;
+}
+
+element normal.normal {
+    background-color: transparent;
+    text-color: @fg;
+}
+
+element selected.normal {
+    background-color: @pill-bg;
+    text-color: @pill-fg;
+}
+
+element-icon {
+    size: 42px;
+    horizontal-align: 0.5;
+}
+
+element-text {
+    horizontal-align: 0.5;
+    font: "Inter 10";
+}

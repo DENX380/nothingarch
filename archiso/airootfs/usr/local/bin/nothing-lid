@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+STATE="${1:-close}"
+INTERNAL="$(hyprctl monitors all 2>/dev/null | awk '/^Monitor eDP/{print $2; exit}')"
+INTERNAL="${INTERNAL:-eDP-1}"
+MON_COUNT="$(hyprctl monitors 2>/dev/null | grep -c '^Monitor ' || echo 1)"
+
+ACTION="$(python3 -c 'import json,os; p=os.path.expanduser("~/.config/nothingarch/state.json"); print(json.load(open(p)).get("lid_action","smart"))' 2>/dev/null || echo smart)"
+
+if [[ "$STATE" == "close" ]]; then
+    if [[ "$ACTION" == "ignore" ]]; then
+        exit 0
+    elif [[ "$ACTION" == "smart" && "$MON_COUNT" -gt 1 ]]; then
+        hyprctl keyword monitor "${INTERNAL},disable" >/dev/null 2>&1 || true
+    else
+        pidof hyprlock >/dev/null 2>&1 || (hyprlock &)
+        sleep 0.4
+        systemctl suspend || true
+    fi
+elif [[ "$STATE" == "open" ]]; then
+    hyprctl keyword monitor "${INTERNAL},preferred,auto,auto" >/dev/null 2>&1 || true
+    hyprctl dispatch dpms on >/dev/null 2>&1 || true
+fi

@@ -1,0 +1,576 @@
+#!/usr/bin/env python3
+import ctypes
+import datetime
+import math
+import os
+import signal
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+PID_FILE = Path("/tmp/nothing-control-center.pid")
+
+
+def toggle_existing() -> bool:
+    if PID_FILE.exists():
+        try:
+            pid = int(PID_FILE.read_text(encoding="utf-8").strip())
+            os.kill(pid, signal.SIGTERM)
+            PID_FILE.unlink(missing_ok=True)
+            return True
+        except Exception:
+            PID_FILE.unlink(missing_ok=True)
+    return False
+
+
+if toggle_existing():
+    sys.exit(0)
+
+os.environ.setdefault("GSK_RENDERER", "cairo")
+
+for _lib in ("libgtk4-layer-shell.so.0", "libgtk4-layer-shell.so"):
+    try:
+        ctypes.CDLL(_lib)
+        break
+    except OSError:
+        pass
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gtk4LayerShell", "1.0")
+from gi.repository import Gdk, GLib, Gtk, Gtk4LayerShell
+
+sys.path.insert(0, "/usr/local/lib/nothingarch")
+from theme_css import build_gtk_css, format_date_parts, load_hardware, load_state, svg_path, tr
+
+
+def make_svg(name: str, variant: str, size: int = 18) -> Gtk.Image:
+    img = Gtk.Image.new_from_file(svg_path(name, variant))
+    img.set_pixel_size(size)
+    return img
+
+
+def run_out(cmd: list) -> str:
+    try:
+        return subprocess.check_output(cmd, stderr=subprocess.DEVNULL, text=True, timeout=0.6).strip()
+    except Exception:
+        return ""
+
+
+def wifi_info(state: dict) -> tuple:
+    has_wifi = any(Path("/sys/class/net").glob("wl*")) if Path("/sys/class/net").exists() else False
+    if not has_wifi:
+        return False, tr(state, "off")
+    enabled = run_out(["nmcli", "radio", "wifi"]).lower() == "enabled"
+    if not enabled:
+        return False, tr(state, "off")
+    ssid = run_out(["nmcli", "-t", "-f", "ACTIVE,SSID", "dev", "wifi", "--rescan", "no"])
+    for line in ssid.splitlines():
+        if line.startswith("yes:"):
+            return True, line.split(":", 1)[1] or tr(state, "connected")
+    return True, tr(state, "ready")
+
+
+def bt_enabled() -> bool:
+    bt_dir = Path("/sys/class/bluetooth")
+    if not bt_dir.exists() or not any(bt_dir.iterdir()):
+        return False
+    return "Powered: yes" in run_out(["bluetoothctl", "show"])
+
+
+def current_power_profile() -> str:
+    p = run_out(["powerprofilesctl", "get"]).lower()
+    return p if p in {"power-saver", "balanced", "performance"} else "balanced"
+
+
+def current_volume() -> float:
+    out = run_out(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"])
+    for token in out.split():
+        try:
+            return max(0.0, min(100.0, float(token) * 100.0))
+        except ValueError:
+            pass
+    return 50.0
+
+
+def current_brightness() -> float:
+    cur = run_out(["brightnessctl", "get"])
+    mx = run_out(["brightnessctl", "max"])
+    try:
+        return max(5.0, min(100.0, (float(cur) / float(mx)) * 100.0))
+    except Exception:
+        return 85.0
+
+
+def current_mic() -> float:
+    out = run_out(["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"])
+    for token in out.split():
+        try:
+            return max(0.0, min(100.0, float(token) * 100.0))
+        except ValueError:
+            pass
+    return 75.0
+
+
+def current_dnd() -> bool:
+    return run_out(["swaync-client", "-D"]).lower() == "true"
+
+
+class VerticalPillSlider(Gtk.DrawingArea):
+    def __init__(self, label: str, initial: float, dark: bool, on_change):
+        super().__init__()
+        self.label = label
+        self.value = max(0.0, min(100.0, initial))
+        self.dark = dark
+        self.on_change = on_change
+        self.set_size_request(62, 162)
+        self.set_draw_func(self._draw)
+
+        click = Gtk.GestureClick()
+        click.connect("pressed", self._on_press)
+        self.add_controller(click)
+        drag = Gtk.GestureDrag()
+        drag.connect("drag-update", self._on_drag)
+        self.add_controller(drag)
+        self._drag_start_y = 0.0
+
+    def set_dark(self, dark: bool):
+        self.dark = dark
+        self.queue_draw()
+
+    def _update_from_y(self, y: float):
+        h = max(1, self.get_height())
+        pct = max(5.0, min(100.0, (1.0 - (y / h)) * 100.0))
+        self.value = pct
+        self.queue_draw()
+        self.on_change(int(round(pct)))
+
+    def _on_press(self, _g, _n, _x, y):
+        self._drag_start_y = y
+        self._update_from_y(y)
+
+    def _on_drag(self, _g, _dx, dy):
+        self._update_from_y(self._drag_start_y + dy)
+
+    def _rounded_rect(self, cr, x, y, w, h, r):
+        rad = min(r, w / 2.0, h / 2.0)
+        cr.new_sub_path()
+        cr.arc(x + w - rad, y + rad, rad, -math.pi / 2, 0)
+        cr.arc(x + w - rad, y + h - rad, rad, 0, math.pi / 2)
+        cr.arc(x + rad, y + h - rad, rad, math.pi / 2, math.pi)
+        cr.arc(x + rad, y + rad, rad, math.pi, 3 * math.pi / 2)
+        cr.close_path()
+
+    def _draw(self, _area, cr, width, height):
+        r = min(20.0, width / 2.0)
+        cr.save()
+        self._rounded_rect(cr, 0, 0, width, height, r)
+        cr.clip()
+
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.11) if self.dark else cr.set_source_rgba(0.06, 0.08, 0.12, 0.10)
+        cr.rectangle(0, 0, width, height)
+        cr.fill()
+
+        fill_h = max(32.0, height * (self.value / 100.0))
+        fill_y = height - fill_h
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.94) if self.dark else cr.set_source_rgba(0.08, 0.09, 0.13, 0.92)
+        cr.rectangle(0, fill_y, width, fill_h)
+        cr.fill()
+        cr.restore()
+
+        self._rounded_rect(cr, 0.5, 0.5, width - 1.0, height - 1.0, r)
+        cr.set_line_width(1.0)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.22) if self.dark else cr.set_source_rgba(0.06, 0.08, 0.12, 0.18)
+        cr.stroke()
+
+        cr.select_font_face("Inter", 0, 1)
+        cr.set_font_size(11.5)
+        txt = f"{int(round(self.value))}%"
+        ext = cr.text_extents(txt)
+        tx = (width - ext.width) / 2.0 - ext.x_bearing
+        ty = 22.0
+        if fill_y <= 28.0:
+            cr.set_source_rgba(0.05, 0.06, 0.09, 0.92) if self.dark else cr.set_source_rgba(1.0, 1.0, 1.0, 0.95)
+        else:
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.86) if self.dark else cr.set_source_rgba(0.06, 0.07, 0.10, 0.82)
+        cr.move_to(tx, ty)
+        cr.show_text(txt)
+
+        cr.set_font_size(10.0)
+        lext = cr.text_extents(self.label)
+        lx = (width - lext.width) / 2.0 - lext.x_bearing
+        ly = height - 14.0
+        cr.set_source_rgba(0.05, 0.06, 0.09, 0.92) if self.dark else cr.set_source_rgba(1.0, 1.0, 1.0, 0.95)
+        cr.move_to(lx, ly)
+        cr.show_text(self.label)
+
+
+class NothingControlCenter(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="org.nothingarch.controlcenter")
+        self.css_provider = Gtk.CssProvider()
+        self.state = load_state()
+        self.profile_btns = {}
+
+    def is_dark(self) -> bool:
+        return self.state.get("theme", "dark") != "light"
+
+    def apply_css(self):
+        self.state = load_state()
+        self.css_provider.load_from_data(build_gtk_css(self.state).encode("utf-8"))
+
+    def close_panel(self, *_args):
+        PID_FILE.unlink(missing_ok=True)
+        self.quit()
+
+    def _make_wide_toggle(self, icon_name: str, title: str, subtitle: str, active: bool, callback) -> tuple:
+        btn = Gtk.Button()
+        btn.add_css_class("cc-wide-on" if active else "cc-wide-off")
+        btn.set_hexpand(True)
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        row.set_hexpand(True)
+        row.set_halign(Gtk.Align.FILL)
+        row.set_valign(Gtk.Align.CENTER)
+
+        well = Gtk.Box()
+        well.add_css_class("cc-wide-well-on" if active else "cc-wide-well-off")
+        well.set_size_request(36, 36)
+        well.set_hexpand(False)
+        well.set_vexpand(False)
+        well.set_halign(Gtk.Align.START)
+        well.set_valign(Gtk.Align.CENTER)
+        ico_var = "light" if active else ("light" if self.is_dark() else "dark")
+        img = make_svg(icon_name, ico_var, 17)
+        img.set_halign(Gtk.Align.CENTER)
+        img.set_valign(Gtk.Align.CENTER)
+        img.set_margin_start(9)
+        img.set_margin_end(9)
+        well.append(img)
+
+        text_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        text_col.set_hexpand(True)
+        text_col.set_halign(Gtk.Align.FILL)
+        text_col.set_valign(Gtk.Align.CENTER)
+        t_lbl = Gtk.Label(label=title, xalign=0)
+        t_lbl.add_css_class("cc-wide-title-on" if active else "cc-wide-title-off")
+        s_lbl = Gtk.Label(label=subtitle, xalign=0)
+        s_lbl.add_css_class("cc-wide-sub-on" if active else "cc-wide-sub-off")
+        s_lbl.set_ellipsize(3)
+        text_col.append(t_lbl)
+        text_col.append(s_lbl)
+
+        dot = Gtk.Box()
+        dot.add_css_class("cc-status-dot-on" if active else "cc-status-dot-off")
+        dot.set_valign(Gtk.Align.CENTER)
+        dot.set_margin_end(4)
+
+        row.append(well)
+        row.append(text_col)
+        row.append(dot)
+        btn.set_child(row)
+        btn.connect("clicked", callback)
+        return btn, well, img, icon_name, t_lbl, s_lbl, dot
+
+    def _set_wide_state(self, widgets: tuple, active: bool, subtitle: str):
+        btn, well, img, icon_name, t_lbl, s_lbl, dot = widgets
+        for w, on_c, off_c in (
+            (btn, "cc-wide-on", "cc-wide-off"),
+            (well, "cc-wide-well-on", "cc-wide-well-off"),
+            (t_lbl, "cc-wide-title-on", "cc-wide-title-off"),
+            (s_lbl, "cc-wide-sub-on", "cc-wide-sub-off"),
+            (dot, "cc-status-dot-on", "cc-status-dot-off"),
+        ):
+            w.remove_css_class(on_c)
+            w.remove_css_class(off_c)
+            w.add_css_class(on_c if active else off_c)
+        ico_var = "light" if active else ("light" if self.is_dark() else "dark")
+        img.set_from_file(svg_path(icon_name, ico_var))
+        s_lbl.set_label(subtitle)
+
+    def do_activate(self):
+        PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
+        display = Gdk.Display.get_default()
+        Gtk.StyleContext.add_provider_for_display(
+            display,
+            self.css_provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_USER,
+        )
+        self.apply_css()
+
+        self.win = Gtk.ApplicationWindow(application=self)
+        self.win.set_decorated(False)
+        self.win.set_resizable(False)
+
+        Gtk4LayerShell.init_for_window(self.win)
+        Gtk4LayerShell.set_layer(self.win, Gtk4LayerShell.Layer.OVERLAY)
+        Gtk4LayerShell.set_namespace(self.win, "nothing-control-center")
+        Gtk4LayerShell.set_anchor(self.win, Gtk4LayerShell.Edge.TOP, True)
+        Gtk4LayerShell.set_margin(self.win, Gtk4LayerShell.Edge.TOP, 52)
+        Gtk4LayerShell.set_keyboard_mode(self.win, Gtk4LayerShell.KeyboardMode.ON_DEMAND)
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect("key-pressed", lambda _c, k, _kc, _s: self.close_panel() if k == Gdk.KEY_Escape else False)
+        self.win.add_controller(key_ctrl)
+
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        panel.add_css_class("cc-panel")
+        panel.set_size_request(442, -1)
+
+        now = datetime.datetime.now()
+        _m, _d, _w, full_date = format_date_parts(now, self.state.get("language", "ru"))
+
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        clock_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.cc_time = Gtk.Label(label=now.strftime("%H:%M"))
+        self.cc_time.add_css_class("cc-clock")
+        self.cc_sec = Gtk.Label(label=now.strftime("%S"))
+        self.cc_sec.add_css_class("cc-sec")
+        self.cc_sec.set_valign(Gtk.Align.END)
+        self.cc_sec.set_margin_bottom(6)
+        clock_box.append(self.cc_time)
+        clock_box.append(self.cc_sec)
+
+        date_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        date_box.set_hexpand(True)
+        date_box.set_valign(Gtk.Align.CENTER)
+        d1 = Gtk.Label(label=full_date, xalign=0)
+        d1.add_css_class("w-row-text")
+        d2 = Gtk.Label(label=f"{tr(self.state, 'week')} {now.strftime('%W')}", xalign=0)
+        d2.add_css_class("w-kicker")
+        date_box.append(d1)
+        date_box.append(d2)
+
+        head.append(clock_box)
+        head.append(date_box)
+        close_btn = Gtk.Button(label="✕")
+        close_btn.add_css_class("cc-close-btn")
+        close_btn.set_valign(Gtk.Align.CENTER)
+        close_btn.connect("clicked", self.close_panel)
+        head.append(close_btn)
+        panel.append(head)
+
+        hero = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        left_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        left_col.set_hexpand(True)
+
+        self.wifi_w = self._make_wide_toggle("wifi", tr(self.state, "wifi"), tr(self.state, "off"), False, self._toggle_wifi)
+        left_col.append(self.wifi_w[0])
+
+        self.bt_w = self._make_wide_toggle("bluetooth", tr(self.state, "bt"), tr(self.state, "off"), False, self._toggle_bt)
+        left_col.append(self.bt_w[0])
+
+        quick_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        quick_row.set_homogeneous(True)
+        var = "light" if self.is_dark() else "dark"
+
+        for ico, tip, cb in (
+            ("theme" if self.is_dark() else "sun", tr(self.state, "tip_theme"), self._toggle_theme),
+            ("settings", tr(self.state, "tip_settings"), lambda _b: self._exec_and_close(["nothing-settings"])),
+            ("layout", tr(self.state, "tip_edit"), lambda _b: self._exec_and_close(["nothing-widgets", "--edit"])),
+            ("power", tr(self.state, "shutdown"), lambda _b: self._exec_and_close(["nothing-powermenu"])),
+        ):
+            btn = Gtk.Button()
+            btn.add_css_class("cc-round-btn")
+            btn.set_tooltip_text(tip)
+            btn.set_child(make_svg(ico, var, 18))
+            btn.connect("clicked", cb)
+            quick_row.append(btn)
+        left_col.append(quick_row)
+
+        hw = load_hardware(self.state)
+        is_laptop = hw.get("effective", "laptop") == "laptop"
+
+        sliders = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        is_ru = self.state.get("language", "ru") == "ru"
+        vol_lbl = "ЗВУК" if is_ru else "VOL"
+        self.vol_slider = VerticalPillSlider(vol_lbl, 40.0, self.is_dark(), self._on_volume)
+        if is_laptop:
+            brt_lbl = "ЯРК" if is_ru else "BRT"
+            self.brt_slider = VerticalPillSlider(brt_lbl, 85.0, self.is_dark(), self._on_brightness)
+        else:
+            mic_lbl = "МИКР" if is_ru else "MIC"
+            self.brt_slider = VerticalPillSlider(mic_lbl, 75.0, self.is_dark(), self._on_mic)
+        sliders.append(self.vol_slider)
+        sliders.append(self.brt_slider)
+
+        hero.append(left_col)
+        hero.append(sliders)
+        panel.append(hero)
+
+        tools_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        tools_row.set_homogeneous(True)
+
+        def _make_tool_btn(ico: str, lbl_txt: str, cb):
+            b = Gtk.Button()
+            b.add_css_class("cc-tool-btn")
+            r = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            r.set_halign(Gtk.Align.CENTER)
+            im = make_svg(ico, var, 14)
+            lb = Gtk.Label(label=lbl_txt)
+            r.append(im)
+            r.append(lb)
+            b.set_child(r)
+            b.connect("clicked", cb)
+            return b, im
+
+        shot_btn, _ = _make_tool_btn(
+            "screenshot",
+            "Снимок" if is_ru else "Shot",
+            lambda _b: self._exec_delayed("sleep 0.25 && nothing-screenshot area"),
+        )
+        clip_btn, _ = _make_tool_btn(
+            "clipboard",
+            "Буфер" if is_ru else "Clips",
+            lambda _b: self._exec_delayed("cliphist list | rofi -dmenu -p БУФЕР | cliphist decode | wl-copy"),
+        )
+        self.dnd_btn, self.dnd_ico = _make_tool_btn(
+            "bell",
+            "Не беспокоить" if is_ru else "DND",
+            self._toggle_dnd,
+        )
+        self.dnd_active = False
+        tools_row.append(shot_btn)
+        tools_row.append(clip_btn)
+        tools_row.append(self.dnd_btn)
+        panel.append(tools_row)
+
+        bottom_pair = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        bottom_pair.set_homogeneous(True)
+
+        pwr_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        pwr_card.add_css_class("cc-inner-card")
+        pwr_title = tr(self.state, "power_profile") if is_laptop else ("РЕЖИМ ПК" if is_ru else "PC PROFILE")
+        pk = Gtk.Label(label=pwr_title, xalign=0)
+        pk.add_css_class("w-kicker")
+        pwr_card.append(pk)
+        prof_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        prof_row.set_homogeneous(True)
+        cur_prof = "balanced"
+        eco_lbl = tr(self.state, "eco") if is_laptop else ("Тихий" if is_ru else "Quiet")
+        for lbl_txt, key in ((eco_lbl, "power-saver"), (tr(self.state, "bal"), "balanced"), (tr(self.state, "perf"), "performance")):
+            btn = Gtk.Button(label=lbl_txt)
+            btn.add_css_class("cc-chip-on" if cur_prof == key else "cc-chip")
+            btn.connect("clicked", lambda _b, k=key: self._set_profile(k))
+            self.profile_btns[key] = btn
+            prof_row.append(btn)
+        pwr_card.append(prof_row)
+
+        disp_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        disp_card.add_css_class("cc-inner-card")
+        dk = Gtk.Label(label=tr(self.state, "scale"), xalign=0)
+        dk.add_css_class("w-kicker")
+        disp_card.append(dk)
+        sc_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        sc_row.set_homogeneous(True)
+        for label, factor in (("100%", "1"), ("125%", "1.25"), ("150%", "1.5")):
+            btn = Gtk.Button(label=label)
+            btn.add_css_class("cc-chip")
+            btn.connect("clicked", lambda _b, f=factor: subprocess.Popen(["nothing-display", "scale", f], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            sc_row.append(btn)
+        disp_card.append(sc_row)
+
+        bottom_pair.append(pwr_card)
+        bottom_pair.append(disp_card)
+        panel.append(bottom_pair)
+
+        self.win.set_child(panel)
+        self.win.present()
+        GLib.timeout_add_seconds(1, self._tick_clock)
+
+        def _bg_sync():
+            w_on2, w_ssid2 = wifi_info(self.state)
+            b_on2 = bt_enabled()
+            prof2 = current_power_profile()
+            vol2 = current_volume()
+            aux2 = current_brightness() if is_laptop else current_mic()
+            dnd2 = current_dnd()
+            def _apply():
+                self._set_wide_state(self.wifi_w, w_on2, w_ssid2)
+                self._set_wide_state(self.bt_w, b_on2, tr(self.state, "on") if b_on2 else tr(self.state, "off"))
+                self._set_dnd_ui(dnd2)
+                for k, btn in self.profile_btns.items():
+                    btn.remove_css_class("cc-chip")
+                    btn.remove_css_class("cc-chip-on")
+                    btn.add_css_class("cc-chip-on" if k == prof2 else "cc-chip")
+                self.vol_slider.value = vol2
+                self.vol_slider.queue_draw()
+                self.brt_slider.value = aux2
+                self.brt_slider.queue_draw()
+                return False
+            GLib.idle_add(_apply)
+
+        threading.Thread(target=_bg_sync, daemon=True).start()
+
+    def _tick_clock(self):
+        now = datetime.datetime.now()
+        self.cc_time.set_label(now.strftime("%H:%M"))
+        self.cc_sec.set_label(now.strftime("%S"))
+        return True
+
+    def _toggle_wifi(self, _btn):
+        cur, _s = wifi_info(self.state)
+        subprocess.run(["nmcli", "radio", "wifi", "off" if cur else "on"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        on, ssid = wifi_info(self.state)
+        self._set_wide_state(self.wifi_w, on, ssid)
+
+    def _toggle_bt(self, _btn):
+        new_st = "off" if bt_enabled() else "on"
+        subprocess.run(["bluetoothctl", "power", new_st], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        on = new_st == "on"
+        self._set_wide_state(self.bt_w, on, tr(self.state, "on") if on else tr(self.state, "off"))
+
+    def _toggle_theme(self, _btn):
+        subprocess.run(["nothing-theme", "toggle"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.apply_css()
+        self.vol_slider.set_dark(self.is_dark())
+        self.brt_slider.set_dark(self.is_dark())
+
+    def _set_profile(self, key: str):
+        subprocess.run(["nothing-power-profile", key], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for k, btn in self.profile_btns.items():
+            btn.remove_css_class("cc-chip")
+            btn.remove_css_class("cc-chip-on")
+            btn.add_css_class("cc-chip-on" if k == key else "cc-chip")
+
+    def _on_volume(self, val: int):
+        subprocess.Popen(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{val}%"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def _on_brightness(self, val: int):
+        subprocess.Popen(["brightnessctl", "set", f"{val}%"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def _on_mic(self, val: int):
+        subprocess.Popen(["wpctl", "set-volume", "@DEFAULT_AUDIO_SOURCE@", f"{val}%"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def _exec_and_close(self, cmd: list):
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.close_panel()
+
+    def _exec_delayed(self, shell_cmd: str):
+        subprocess.Popen(["sh", "-c", shell_cmd], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.close_panel()
+
+    def _set_dnd_ui(self, active: bool):
+        self.dnd_active = active
+        self.dnd_btn.remove_css_class("cc-tool-btn")
+        self.dnd_btn.remove_css_class("cc-tool-btn-on")
+        self.dnd_btn.add_css_class("cc-tool-btn-on" if active else "cc-tool-btn")
+        ico_v = "light" if active else ("light" if self.is_dark() else "dark")
+        self.dnd_ico.set_from_file(svg_path("bell", ico_v))
+
+    def _toggle_dnd(self, _btn):
+        subprocess.Popen(["swaync-client", "-d", "-sw"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self._set_dnd_ui(not self.dnd_active)
+
+
+def main():
+    signal.signal(signal.SIGTERM, lambda *_a: sys.exit(0))
+    app = NothingControlCenter()
+    app.run(None)
+
+
+if __name__ == "__main__":
+    main()

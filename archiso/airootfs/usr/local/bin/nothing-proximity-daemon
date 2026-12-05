@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+import json
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ECO_PATH = Path.home() / ".config" / "nothingarch" / "ecosystem.json"
+PROX_STATUS_PATH = Path.home() / ".config" / "nothingarch" / "proximity_status.json"
+TRUSTED_TOKENS = ("nothing phone", "cmf phone", "cmf watch", "nothing ear", "cmf buds")
+
+
+def load_eco() -> dict:
+    try:
+        return json.loads(ECO_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return {"proximity_unlock": False, "proximity_rssi": -62}
+
+
+def run_out(cmd: list) -> str:
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=2.0)
+        return res.stdout if res.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
+def get_trusted_devices(eco: dict) -> list:
+    explicit = set(eco.get("trusted_macs", []))
+    out = run_out(["bluetoothctl", "devices", "Paired"]) or run_out(["bluetoothctl", "devices"])
+    devices = []
+    for line in out.splitlines():
+        parts = line.split(" ", 2)
+        if len(parts) < 3 or parts[0] != "Device":
+            continue
+        mac, name = parts[1], parts[2].strip()
+        if mac in explicit or any(tok in name.lower() for tok in TRUSTED_TOKENS):
+            devices.append((mac, name))
+    return devices
+
+
+def read_device_rssi(mac: str) -> tuple:
+    info = run_out(["bluetoothctl", "info", mac])
+    connected = "Connected: yes" in info
+    m = re.search(r"RSSI:\s*(?:0x[0-9a-fA-F]+\s*\()?(-?\d+)", info)
+    if m:
+        return connected, int(m.group(1))
+    hcitool = run_out(["hcitool", "rssi", mac])
+    hm = re.search(r"RSSI return value:\s*(-?\d+)", hcitool)
+    if hm:
+        return True, int(hm.group(1))
+    return connected, (-58 if connected else -100)
+
+
+def hyprlock_running() -> bool:
+    return subprocess.run(["pgrep", "-x", "hyprlock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def unlock_screen() -> None:
+    subprocess.run(["pkill", "-USR1", "hyprlock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.Popen(
+        ["notify-send", "Glyph Proximity Unlock", "Экран разблокирован по близости устройства Nothing"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def main() -> None:
+    if len(sys.argv) > 1 and sys.argv[1] == "status":
+        if PROX_STATUS_PATH.exists():
+            print(PROX_STATUS_PATH.read_text(encoding="utf-8"))
+        else:
+            print(json.dumps({"active": False, "nearest": None}, ensure_ascii=False))
+        return
+
+    last_unlock = 0.0
+    last_written = None
+    eco_cache = {"proximity_unlock": False, "proximity_rssi": -62}
+    eco_mtime = -1.0
+    while True:
+        try:
+            mt = ECO_PATH.stat().st_mtime if ECO_PATH.exists() else 0.0
+            if mt != eco_mtime:
+                eco_mtime = mt
+                eco_cache = load_eco()
+        except Exception:
+            pass
+        enabled = bool(eco_cache.get("proximity_unlock", False))
+        threshold = int(eco_cache.get("proximity_rssi", -62))
+        nearest = None
+        if enabled and hyprlock_running():
+            for mac, name in get_trusted_devices(eco_cache):
+                connected, rssi = read_device_rssi(mac)
+                if connected and (nearest is None or rssi > nearest["rssi"]):
+                    nearest = {"mac": mac, "name": name, "rssi": rssi, "near": rssi >= threshold}
+            if nearest and nearest["near"] and (time.time() - last_unlock > 8.0):
+                last_unlock = time.time()
+                unlock_screen()
+
+        snapshot = (enabled, threshold, nearest["mac"] if nearest else None, nearest["near"] if nearest else None)
+        if snapshot != last_written:
+            last_written = snapshot
+            PROX_STATUS_PATH.parent.mkdir(parents=True, exist_ok=True)
+            PROX_STATUS_PATH.write_text(
+                json.dumps({"enabled": enabled, "threshold": threshold, "nearest": nearest, "updated": int(time.time())}, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+        time.sleep(3.0 if enabled else 20.0)
+
+
+if __name__ == "__main__":
+    main()

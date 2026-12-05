@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+import json
+import re
+import socket
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ECO_PATH = Path.home() / ".config" / "nothingarch" / "ecosystem.json"
+EAR_LIVE_PATH = Path.home() / ".config" / "nothingarch" / "earbuds_live.json"
+
+NOTHING_DEVICE_TOKENS = (
+    "nothing ear",
+    "ear (1)",
+    "ear (2)",
+    "ear (a)",
+    "ear (stick)",
+    "ear (open)",
+    "cmf buds",
+    "cmf neckband",
+    "nothing phone",
+    "cmf phone",
+    "cmf watch",
+)
+
+DEFAULT_ECO = {
+    "glyph_pulse": "pulse",
+    "glyph_mirror": True,
+    "shared_clipboard": True,
+    "proximity_unlock": True,
+    "proximity_rssi": -62,
+    "essential_sync": True,
+    "mesh_sync": True,
+    "ear_anc": "anc_high",
+    "ear_eq": "balanced",
+    "ear_low_latency": False,
+    "ear_in_ear": True,
+    "ear_dual_conn": True,
+    "ear_bass_level": 3,
+    "watch_notify": True,
+    "lan_share_dir": str(Path.home() / "Общая папка"),
+    "lan_share_port": 8090,
+    "lan_share_upload": True,
+    "lan_share_pin": "",
+}
+
+
+def load_eco() -> dict:
+    merged = dict(DEFAULT_ECO)
+    try:
+        merged.update(json.loads(ECO_PATH.read_text(encoding="utf-8")))
+    except Exception:
+        pass
+    return merged
+
+
+def save_eco(data: dict) -> None:
+    ECO_PATH.parent.mkdir(parents=True, exist_ok=True)
+    ECO_PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def crc16_modbus(buf: bytes) -> int:
+    crc = 0xFFFF
+    for b in buf:
+        crc ^= b
+        for _ in range(8):
+            if crc & 1:
+                crc = (crc >> 1) ^ 0xA001
+            else:
+                crc >>= 1
+    return crc
+
+
+def build_nothing_packet(cmd_id: int, payload: bytes, seq: int = 1) -> bytes:
+    header = bytes([0x55, 0x60, 0x01, cmd_id & 0xFF, (cmd_id >> 8) & 0xFF, len(payload), 0x00, seq & 0xFF])
+    body = header + payload
+    crc = crc16_modbus(body)
+    return body + struct.pack("<H", crc)
+
+
+def run_out(cmd: list) -> str:
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=2.0)
+        return res.stdout.strip() if res.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
+def parse_bt_battery(info_text: str) -> int:
+    m = re.search(r"Battery Percentage:\s*0x[0-9a-fA-F]+\s*\((\d+)\)", info_text)
+    if m:
+        return int(m.group(1))
+    m2 = re.search(r"Battery Percentage:\s*(\d+)", info_text)
+    return int(m2.group(1)) if m2 else -1
+
+
+def scan_bluetooth_nothing() -> list:
+    out = run_out(["bluetoothctl", "devices"])
+    found = []
+    for line in out.splitlines():
+        parts = line.split(" ", 2)
+        if len(parts) < 3 or parts[0] != "Device":
+            continue
+        mac, name = parts[1], parts[2].strip()
+        low = name.lower()
+        if any(tok in low for tok in NOTHING_DEVICE_TOKENS):
+            info = run_out(["bluetoothctl", "info", mac])
+            connected = "Connected: yes" in info
+            bat = parse_bt_battery(info)
+            kind = "earbuds"
+            if "watch" in low:
+                kind = "watch"
+            elif "phone" in low:
+                kind = "phone"
+            found.append({"mac": mac, "name": name, "kind": kind, "connected": connected, "battery": bat})
+    return found
+
+
+def scan_kdeconnect_phones() -> list:
+    out = run_out(["kdeconnect-cli", "--list-available", "--id-name-only"])
+    phones = []
+    for line in out.splitlines():
+        if " " in line.strip():
+            dev_id, name = line.strip().split(" ", 1)
+            phones.append({"id": dev_id, "name": name.strip(), "reachable": True})
+    return phones
+
+
+def exchange_rfcomm(mac: str, packet: bytes, expect_reply: bool = False) -> bytes:
+    if not hasattr(socket, "AF_BLUETOOTH"):
+        return b""
+    sock = None
+    try:
+        sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+        sock.settimeout(1.8)
+        sock.connect((mac, 15))
+        sock.send(packet)
+        if expect_reply:
+            return sock.recv(256)
+        return b"\x01"
+    except Exception:
+        return b""
+    finally:
+        if sock is not None:
+            try:
+                sock.close()
+            except Exception:
+                pass
+
+
+def parse_battery_reply(raw: bytes) -> dict:
+    result = {}
+    if len(raw) < 12 or raw[0] != 0x55 or raw[1] != 0x60:
+        return result
+    plen = raw[5]
+    payload = raw[8:8 + plen]
+    if len(payload) < 2:
+        return result
+    count = payload[0]
+    idx = 1
+    names = {0x02: "left", 0x03: "right", 0x04: "case"}
+    for _ in range(count):
+        if idx + 1 >= len(payload):
+            break
+        unit_id = payload[idx]
+        val_byte = payload[idx + 1]
+        pct = val_byte & 0x7F
+        charging = bool(val_byte & 0x80)
+        key = names.get(unit_id)
+        if key and 0 <= pct <= 100:
+            result[key] = {"percent": pct, "charging": charging}
+        idx += 2
+    return result
+
+
+def find_earbuds() -> dict:
+    for dev in scan_bluetooth_nothing():
+        if dev["kind"] == "earbuds" and dev["connected"]:
+            return dev
+    return {}
+
+
+def poll_earbuds_battery() -> dict:
+    dev = find_earbuds()
+    if not dev:
+        data = {"connected": False, "name": "", "left": None, "right": None, "case": None, "updated": int(time.time())}
+        EAR_LIVE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        EAR_LIVE_PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return data
+
+    reply = exchange_rfcomm(dev["mac"], build_nothing_packet(0xC007, b""), expect_reply=True)
+    parsed = parse_battery_reply(reply)
+    fallback_pct = dev.get("battery", -1)
+    data = {
+        "connected": True,
+        "name": dev["name"],
+        "mac": dev["mac"],
+        "left": parsed.get("left") or ({"percent": fallback_pct, "charging": False} if fallback_pct >= 0 else None),
+        "right": parsed.get("right") or ({"percent": fallback_pct, "charging": False} if fallback_pct >= 0 else None),
+        "case": parsed.get("case"),
+        "updated": int(time.time()),
+    }
+    EAR_LIVE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    EAR_LIVE_PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return data
+
+
+def main() -> None:
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
+    eco = load_eco()
+
+    if cmd == "battery":
+        print(json.dumps(poll_earbuds_battery(), indent=2, ensure_ascii=False))
+        return
+
+    if cmd == "status":
+        payload = {
+            "settings": eco,
+            "bluetooth": scan_bluetooth_nothing(),
+            "phones": scan_kdeconnect_phones(),
+            "earbuds_live": poll_earbuds_battery(),
+        }
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return
+
+    dev = find_earbuds()
+    mac = dev.get("mac", "")
+
+    if cmd == "anc" and len(sys.argv) > 2:
+        mode = sys.argv[2]
+        anc_map = {
+            "anc_high": bytes([0x01, 0x01, 0x00]),
+            "anc_adapt": bytes([0x01, 0x04, 0x00]),
+            "transparency": bytes([0x01, 0x07, 0x00]),
+            "off": bytes([0x01, 0x05, 0x00]),
+        }
+        if mode in anc_map:
+            eco["ear_anc"] = mode
+            save_eco(eco)
+            if mac:
+                exchange_rfcomm(mac, build_nothing_packet(0xF00F, anc_map[mode]))
+        return
+
+    if cmd == "eq" and len(sys.argv) > 2:
+        eq = sys.argv[2]
+        eq_map = {"balanced": bytes([0x00, 0x00]), "bass": bytes([0x01, 0x00]), "voice": bytes([0x02, 0x00]), "treble": bytes([0x03, 0x00])}
+        if eq in eq_map:
+            eco["ear_eq"] = eq
+            save_eco(eco)
+            if mac:
+                exchange_rfcomm(mac, build_nothing_packet(0xF01F, eq_map[eq]))
+        return
+
+    if cmd == "bass" and len(sys.argv) > 2:
+        lvl = max(1, min(5, int(sys.argv[2])))
+        eco["ear_bass_level"] = lvl
+        save_eco(eco)
+        if mac:
+            exchange_rfcomm(mac, build_nothing_packet(0xF051, bytes([0x01, lvl * 2])))
+        return
+
+    if cmd == "low-latency" and len(sys.argv) > 2:
+        on = sys.argv[2].lower() in ("1", "true", "on")
+        eco["ear_low_latency"] = on
+        save_eco(eco)
+        if mac:
+            exchange_rfcomm(mac, build_nothing_packet(0xF040, bytes([0x01 if on else 0x02, 0x00])))
+        return
+
+    if cmd == "in-ear" and len(sys.argv) > 2:
+        on = sys.argv[2].lower() in ("1", "true", "on")
+        eco["ear_in_ear"] = on
+        save_eco(eco)
+        if mac:
+            exchange_rfcomm(mac, build_nothing_packet(0xF004, bytes([0x01 if on else 0x00])))
+        return
+
+    if cmd == "ring-phone":
+        phones = scan_kdeconnect_phones()
+        if phones:
+            subprocess.Popen(["kdeconnect-cli", "-d", phones[0]["id"], "--ring"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
+
+    if cmd == "glyph-ping":
+        msg = sys.argv[2] if len(sys.argv) > 2 else "NothingArch Glyph Pulse"
+        phones = scan_kdeconnect_phones()
+        if phones:
+            subprocess.Popen(["kdeconnect-cli", "-d", phones[0]["id"], "--ping-msg", msg], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
+
+    if cmd == "drop-file" and len(sys.argv) > 2:
+        phones = scan_kdeconnect_phones()
+        if phones:
+            subprocess.Popen(["kdeconnect-cli", "-d", phones[0]["id"], "--share", sys.argv[2]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
+
+
+if __name__ == "__main__":
+    main()

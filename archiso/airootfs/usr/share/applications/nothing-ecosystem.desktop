@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Nothing Glyph Connect
+Name[en]=Nothing Glyph Connect
+Comment=Единая экосистема Nothing Phone, Nothing Ear, CMF Watch и NothingArch Mesh
+Exec=nothing-ecosystem
+Icon=/usr/share/icons/nothingarch/nothingarch-logo.svg
+Terminal=false
+Categories=Network;System;Utility;
+Keywords=nothing;phone;ear;cmf;watch;glyph;ecosystem;экосистема;наушники;телефон;
+StartupWMClass=org.nothingarch.ecosystem

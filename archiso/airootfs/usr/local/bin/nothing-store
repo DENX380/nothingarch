@@ -1,0 +1,752 @@
+#!/usr/bin/env python3
+import json
+import os
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+os.environ.setdefault("GSK_RENDERER", "cairo")
+sys.path.insert(0, "/usr/local/lib/nothingarch")
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, GLib, Gtk
+
+from theme_css import build_gtk_css, load_state, svg_path
+
+CATALOG = [
+    {
+        "id": "onlyoffice",
+        "name": "ONLYOFFICE",
+        "replaces": "Аналог Microsoft Office",
+        "desc": "Редактор DOCX, XLSX и PPTX с классической лентой.",
+        "cat": "office",
+        "win_pick": True,
+        "source": "flatpak",
+        "pkg": "org.onlyoffice.desktopeditors",
+        "icon": "files",
+        "tags": "word excel powerpoint office документы офис docx",
+    },
+    {
+        "id": "libreoffice",
+        "name": "LibreOffice",
+        "replaces": "Офисный пакет",
+        "desc": "Тексты, таблицы, презентации и PDF.",
+        "cat": "office",
+        "win_pick": True,
+        "source": "pacman",
+        "pkg": "libreoffice-fresh",
+        "icon": "files",
+        "tags": "word excel office документы офис",
+    },
+    {
+        "id": "bottles",
+        "name": "Bottles (.exe)",
+        "replaces": "Запуск программ Windows",
+        "desc": "Запуск .exe и .msi программ в изолированных контейнерах.",
+        "cat": "gaming",
+        "win_pick": True,
+        "source": "flatpak",
+        "pkg": "com.usebottles.bottles",
+        "icon": "windows",
+        "tags": "windows exe wine msi запуск программ",
+    },
+    {
+        "id": "steam",
+        "name": "Steam",
+        "replaces": "Игры и Proton",
+        "desc": "Клиент Steam с запуском Windows-игр через Proton.",
+        "cat": "gaming",
+        "win_pick": True,
+        "source": "pacman",
+        "pkg": "steam",
+        "icon": "laptop",
+        "tags": "игры steam proton windows gaming",
+    },
+    {
+        "id": "telegram",
+        "name": "Telegram Desktop",
+        "replaces": "Мессенджер",
+        "desc": "Клиент Telegram с нативным Wayland.",
+        "cat": "internet",
+        "win_pick": True,
+        "source": "pacman",
+        "pkg": "telegram-desktop",
+        "icon": "share",
+        "tags": "telegram чат мессенджер сообщения",
+    },
+    {
+        "id": "vesktop",
+        "name": "Discord (Vesktop)",
+        "replaces": "Discord для Wayland",
+        "desc": "Клиент Discord с захватом экрана и звука в Wayland.",
+        "cat": "internet",
+        "win_pick": True,
+        "source": "flatpak",
+        "pkg": "dev.vencord.Vesktop",
+        "icon": "browser",
+        "tags": "discord голос чат стримы общение",
+    },
+    {
+        "id": "gimp",
+        "name": "GIMP",
+        "replaces": "Аналог Photoshop",
+        "desc": "Растровый редактор изображений, слоёв и масок.",
+        "cat": "creative",
+        "win_pick": True,
+        "source": "pacman",
+        "pkg": "gimp",
+        "icon": "wallpaper",
+        "tags": "photoshop фотошоп графика фото редактор",
+    },
+    {
+        "id": "krita",
+        "name": "Krita",
+        "replaces": "Цифровое рисование",
+        "desc": "Редактор для иллюстрации с поддержкой планшетов.",
+        "cat": "creative",
+        "win_pick": False,
+        "source": "pacman",
+        "pkg": "krita",
+        "icon": "wallpaper",
+        "tags": "рисование photoshop sai планшет арт",
+    },
+    {
+        "id": "kdenlive",
+        "name": "Kdenlive",
+        "replaces": "Видеомонтаж",
+        "desc": "Нелинейный видеоредактор с эффектами и цветокоррекцией.",
+        "cat": "creative",
+        "win_pick": True,
+        "source": "pacman",
+        "pkg": "kdenlive",
+        "icon": "play",
+        "tags": "premiere vegas capcut видео монтаж",
+    },
+    {
+        "id": "obs",
+        "name": "OBS Studio",
+        "replaces": "Запись и стримы",
+        "desc": "Захват экрана и трансляции через PipeWire и Wayland.",
+        "cat": "creative",
+        "win_pick": False,
+        "source": "pacman",
+        "pkg": "obs-studio",
+        "icon": "play",
+        "tags": "obs запись экран стрим twitch youtube",
+    },
+    {
+        "id": "vlc",
+        "name": "VLC",
+        "replaces": "Медиаплеер",
+        "desc": "Проигрыватель видео и аудио со встроенными кодеками.",
+        "cat": "creative",
+        "win_pick": True,
+        "source": "pacman",
+        "pkg": "vlc",
+        "icon": "volume",
+        "tags": "видео плеер музыка mkv mp4 media player",
+    },
+    {
+        "id": "spotify",
+        "name": "Spotify",
+        "replaces": "Музыка",
+        "desc": "Музыкальный сервис с управлением из виджета рабочего стола.",
+        "cat": "creative",
+        "win_pick": False,
+        "source": "flatpak",
+        "pkg": "com.spotify.Client",
+        "icon": "volume",
+        "tags": "музыка spotify аудио треки",
+    },
+    {
+        "id": "chromium",
+        "name": "Chromium",
+        "replaces": "Аналог Chrome",
+        "desc": "Браузер с расширениями Chrome и поддержкой Wayland.",
+        "cat": "internet",
+        "win_pick": False,
+        "source": "pacman",
+        "pkg": "chromium",
+        "icon": "browser",
+        "tags": "chrome edge браузер интернет",
+    },
+    {
+        "id": "localsend",
+        "name": "LocalSend",
+        "replaces": "Обмен файлами LAN",
+        "desc": "Передача файлов между ПК и смартфонами по Wi-Fi.",
+        "cat": "internet",
+        "win_pick": True,
+        "source": "flatpak",
+        "pkg": "org.localsend.localsend_app",
+        "icon": "share",
+        "tags": "airdrop quickshare передача файлов телефон nothing",
+    },
+    {
+        "id": "qbittorrent",
+        "name": "qBittorrent",
+        "replaces": "Торрент-клиент",
+        "desc": "Быстрый торрент-клиент без рекламы.",
+        "cat": "internet",
+        "win_pick": False,
+        "source": "pacman",
+        "pkg": "qbittorrent",
+        "icon": "share",
+        "tags": "utorrent торрент загрузки",
+    },
+    {
+        "id": "blender",
+        "name": "Blender",
+        "replaces": "3D-графика",
+        "desc": "3D-моделирование, анимация и рендеринг.",
+        "cat": "creative",
+        "win_pick": False,
+        "source": "pacman",
+        "pkg": "blender",
+        "icon": "apps",
+        "tags": "3d blender 3dsmax моделирование",
+    },
+    {
+        "id": "code",
+        "name": "VS Code (OSS)",
+        "replaces": "Редактор кода",
+        "desc": "Среда разработки с расширениями, Git и терминалом.",
+        "cat": "dev",
+        "win_pick": False,
+        "source": "pacman",
+        "pkg": "code",
+        "icon": "terminal",
+        "tags": "vscode код разработка программирование ide",
+    },
+    {
+        "id": "ark",
+        "name": "Ark",
+        "replaces": "Архиватор",
+        "desc": "Распаковка и создание ZIP, RAR, 7Z, TAR и ZST.",
+        "cat": "dev",
+        "win_pick": True,
+        "source": "pacman",
+        "pkg": "ark",
+        "icon": "files",
+        "tags": "winrar 7zip архив zip rar распаковка",
+    },
+]
+
+STARTER_BUNDLE = ["telegram", "vlc", "libreoffice", "ark", "bottles"]
+
+
+def make_svg(name: str, variant: str, size: int = 18) -> Gtk.Image:
+    p = svg_path(name, variant)
+    img = Gtk.Image.new_from_file(p) if os.path.exists(p) else Gtk.Image()
+    img.set_pixel_size(size)
+    return img
+
+
+def get_installed_sets() -> tuple:
+    pac = set()
+    fp = set()
+    try:
+        out = subprocess.check_output(["pacman", "-Qq"], stderr=subprocess.DEVNULL, text=True, timeout=2.0)
+        pac = set(out.splitlines())
+    except Exception:
+        pass
+    try:
+        out = subprocess.check_output(["flatpak", "list", "--app", "--columns=application"], stderr=subprocess.DEVNULL, text=True, timeout=2.0)
+        fp = set(out.splitlines())
+    except Exception:
+        pass
+    return pac, fp
+
+
+def is_installed(item: dict, pac_set: set = None, fp_set: set = None) -> bool:
+    if pac_set is not None and item["source"] == "pacman":
+        return item["pkg"] in pac_set
+    if fp_set is not None and item["source"] != "pacman":
+        return item["pkg"] in fp_set
+    try:
+        if item["source"] == "pacman":
+            return subprocess.run(["pacman", "-Q", item["pkg"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        return subprocess.run(["flatpak", "info", item["pkg"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    except Exception:
+        return False
+
+
+class NothingStore(Gtk.Application):
+    def __init__(self, initial_cat: str = "windows"):
+        super().__init__(application_id="org.nothingarch.store")
+        self.state = load_state()
+        self.css_provider = Gtk.CssProvider()
+        self.window = None
+        self.active_cat = initial_cat
+        self.query = ""
+        self.busy_id = None
+        self.status_text = "Готов к установке программ из репозиториев Arch Linux и Flathub"
+        self.nav_buttons = {}
+        self.list_container = None
+        self.status_lbl = None
+
+    def icon_var(self) -> str:
+        return "dark" if self.state.get("theme") == "light" else "light"
+
+    def do_activate(self):
+        if self.window is not None:
+            self.window.present()
+            return
+
+        self.css_provider.load_from_string(build_gtk_css(self.state))
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(),
+            self.css_provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_USER,
+        )
+
+        self.window = Gtk.ApplicationWindow(application=self)
+        self.window.set_title("Магазин NothingArch")
+        self.window.set_default_size(920, 555)
+        self.window.add_css_class("hub-window")
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect("key-pressed", lambda _c, k, _kc, _s: (self.window.close(), True)[1] if k == Gdk.KEY_Escape else False)
+        self.window.add_controller(key_ctrl)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+
+        sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        sidebar.add_css_class("hub-sidebar")
+        sidebar.set_size_request(246, -1)
+
+        brand = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        brand.set_margin_bottom(8)
+        brand.set_margin_start(6)
+        dot = Gtk.Label(label="●")
+        dot.add_css_class("dot-accent")
+        bcol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        bt = Gtk.Label(label="Магазин", xalign=0)
+        bt.add_css_class("w-title")
+        bs = Gtk.Label(label="Arch Linux · Flathub", xalign=0)
+        bs.add_css_class("w-sub")
+        bcol.append(bt)
+        bcol.append(bs)
+        brand.append(dot)
+        brand.append(bcol)
+        sidebar.append(brand)
+
+        cats = [
+            ("windows", "windows", "Переход с Windows"),
+            ("widgets", "layout", "Виджеты Nothing OS"),
+            ("builder", "plus", "Создать виджет"),
+            ("all", "store", "Все программы"),
+            ("office", "files", "Офис и документы"),
+            ("internet", "browser", "Интернет и общение"),
+            ("gaming", "laptop", "Игры и .exe"),
+            ("creative", "wallpaper", "Творчество и медиа"),
+            ("dev", "terminal", "Разработка и утилиты"),
+        ]
+        iv = self.icon_var()
+        for key, ico, lbl in cats:
+            btn = Gtk.Button()
+            btn.add_css_class("hub-nav-active" if key == self.active_cat else "hub-nav-btn")
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            row.append(make_svg(ico, iv, 17))
+            row.append(Gtk.Label(label=lbl, xalign=0))
+            btn.set_child(row)
+            btn.connect("clicked", lambda _b, k=key: self.select_cat(k))
+            sidebar.append(btn)
+            self.nav_buttons[key] = btn
+
+        spacer = Gtk.Box()
+        spacer.set_vexpand(True)
+        sidebar.append(spacer)
+
+        pack_btn = Gtk.Button(label="Набор новичка (5 программ)")
+        pack_btn.add_css_class("cc-chip-on")
+        pack_btn.connect("clicked", lambda _b: self.install_starter_bundle())
+        sidebar.append(pack_btn)
+
+        main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        main.set_hexpand(True)
+        main.set_margin_top(20)
+        main.set_margin_bottom(16)
+        main.set_margin_start(22)
+        main.set_margin_end(22)
+
+        top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        title_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        title_col.set_hexpand(True)
+        h1 = Gtk.Label(label="Магазин приложений", xalign=0)
+        h1.add_css_class("hub-page-title")
+        h2 = Gtk.Label(label="Программы из Arch Linux, Flathub и виджеты рабочего стола", xalign=0)
+        h2.add_css_class("w-sub")
+        title_col.append(h1)
+        title_col.append(h2)
+        top_row.append(title_col)
+
+        search = Gtk.SearchEntry()
+        search.set_placeholder_text("Word, Photoshop, WinRAR, .exe...")
+        search.set_size_request(260, -1)
+        search.connect("search-changed", self.on_search)
+        top_row.append(search)
+        main.append(top_row)
+
+        self.cat_stack = Gtk.Stack()
+        self.cat_stack.set_vexpand(True)
+        self.cat_stack.set_hexpand(True)
+        self.cat_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.cat_stack.set_transition_duration(180)
+        self._cat_seq = 0
+        main.append(self.cat_stack)
+
+        self.status_lbl = Gtk.Label(label=self.status_text, xalign=0)
+        self.status_lbl.add_css_class("w-sub")
+        main.append(self.status_lbl)
+
+        root.append(sidebar)
+        root.append(main)
+        self.window.set_child(root)
+        self.populate_cards(animate=False)
+        self.window.present()
+
+    def select_cat(self, key: str) -> None:
+        self.active_cat = key
+        for k, b in self.nav_buttons.items():
+            b.remove_css_class("hub-nav-active")
+            b.remove_css_class("hub-nav-btn")
+            b.add_css_class("hub-nav-active" if k == key else "hub-nav-btn")
+        self.populate_cards(animate=True)
+
+    def on_search(self, entry: Gtk.SearchEntry) -> None:
+        self.query = entry.get_text().strip().lower()
+        self.populate_cards(animate=False)
+
+    def populate_cards(self, animate: bool = False) -> None:
+        self._cat_seq += 1
+        name = f"cat-{self._cat_seq}"
+        prev = self.cat_stack.get_visible_child()
+        sc = Gtk.ScrolledWindow()
+        sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sc.set_vexpand(True)
+        sc.set_hexpand(True)
+        self.list_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        sc.set_child(self.list_container)
+        self.cat_stack.add_named(sc, name)
+        self.cat_stack.set_transition_type(
+            Gtk.StackTransitionType.CROSSFADE if animate else Gtk.StackTransitionType.NONE
+        )
+        self.cat_stack.set_visible_child_name(name)
+        if prev is not None:
+            def _drop(old=prev):
+                if old.get_parent() is self.cat_stack and self.cat_stack.get_visible_child() is not old:
+                    self.cat_stack.remove(old)
+                return False
+            GLib.timeout_add(230 if animate else 20, _drop)
+
+        if self.active_cat == "widgets" and not self.query:
+            self.render_widgets_store()
+            return
+        if self.active_cat == "builder" and not self.query:
+            self.render_widget_builder()
+            return
+
+        items = []
+        for it in CATALOG:
+            if self.query:
+                hay = f"{it['name']} {it['replaces']} {it['desc']} {it['tags']}".lower()
+                if self.query not in hay:
+                    continue
+            else:
+                if self.active_cat == "windows" and not it["win_pick"]:
+                    continue
+                if self.active_cat not in ("windows", "all") and it["cat"] != self.active_cat:
+                    continue
+            items.append(it)
+
+        grid = Gtk.Grid()
+        grid.set_column_spacing(12)
+        grid.set_row_spacing(12)
+        grid.set_column_homogeneous(True)
+        iv = self.icon_var()
+        pac_set, fp_set = get_installed_sets()
+
+        for idx, it in enumerate(items):
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            card.add_css_class("store-card")
+            card.set_valign(Gtk.Align.FILL)
+
+            head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            ico_box = Gtk.Box()
+            ico_box.add_css_class("dock-btn")
+            ico_box.set_size_request(40, 40)
+            ico_box.set_hexpand(False)
+            ico_box.set_vexpand(False)
+            ico_box.set_halign(Gtk.Align.START)
+            ico_box.set_valign(Gtk.Align.CENTER)
+            ico_img = make_svg(it["icon"], iv, 20)
+            ico_img.set_halign(Gtk.Align.CENTER)
+            ico_img.set_valign(Gtk.Align.CENTER)
+            ico_img.set_margin_start(10)
+            ico_img.set_margin_end(10)
+            ico_box.append(ico_img)
+
+            tcol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            tcol.set_hexpand(True)
+            nl = Gtk.Label(label=it["name"], xalign=0)
+            nl.add_css_class("w-title")
+            nl.set_ellipsize(3)
+            rl = Gtk.Label(label=it["replaces"], xalign=0)
+            rl.add_css_class("cal-month")
+            rl.set_ellipsize(3)
+            tcol.append(nl)
+            tcol.append(rl)
+
+            head.append(ico_box)
+            head.append(tcol)
+            card.append(head)
+
+            dl = Gtk.Label(label=it["desc"], xalign=0, wrap=True)
+            dl.add_css_class("w-sub")
+            dl.set_vexpand(True)
+            dl.set_valign(Gtk.Align.START)
+            card.append(dl)
+
+            foot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            src_lbl = Gtk.Label(label="Arch Repo" if it["source"] == "pacman" else "Flatpak", xalign=0)
+            src_lbl.add_css_class("w-kicker")
+            src_lbl.set_hexpand(True)
+
+            installed = is_installed(it, pac_set, fp_set)
+            if self.busy_id == it["id"]:
+                btn = Gtk.Button(label="Установка...")
+                btn.add_css_class("cc-chip")
+                btn.set_sensitive(False)
+            elif installed:
+                btn = Gtk.Button(label="Установлено ✓")
+                btn.add_css_class("cc-chip")
+                btn.connect("clicked", lambda _b, item=it: self.run_pkg_action(item, remove=True))
+            else:
+                btn = Gtk.Button(label="Установить")
+                btn.add_css_class("cc-chip-on")
+                btn.connect("clicked", lambda _b, item=it: self.run_pkg_action(item, remove=False))
+
+            foot.append(src_lbl)
+            foot.append(btn)
+            card.append(foot)
+            grid.attach(card, idx % 2, idx // 2, 1, 1)
+
+        self.list_container.append(grid)
+
+    def render_widgets_store(self) -> None:
+        try:
+            catalog = json.loads(subprocess.check_output(["nothing-widget-sdk", "catalog"], text=True, timeout=2))
+        except Exception:
+            catalog = []
+        installed_ids = set()
+        wdir = Path.home() / ".config/nothingarch/custom_widgets"
+        if wdir.exists():
+            installed_ids = {p.stem for p in wdir.glob("*.json")}
+
+        grid = Gtk.Grid()
+        grid.set_column_spacing(12)
+        grid.set_row_spacing(12)
+        grid.set_column_homogeneous(True)
+        iv = self.icon_var()
+        for idx, w in enumerate(catalog):
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            card.add_css_class("hub-section")
+            head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            head.append(make_svg(w.get("icon", "layout"), iv, 20))
+            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            col.set_hexpand(True)
+            tl = Gtk.Label(label=w.get("title", ""), xalign=0)
+            tl.add_css_class("w-title")
+            sl = Gtk.Label(label=w.get("subtitle", ""), xalign=0)
+            sl.add_css_class("w-sub")
+            col.append(tl)
+            col.append(sl)
+            head.append(col)
+            card.append(head)
+
+            vrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            for vid, vlbl in w.get("variants", [])[:2]:
+                vb = Gtk.Button(label=vlbl)
+                vb.add_css_class("cc-chip")
+                vb.set_hexpand(True)
+                vb.connect("clicked", lambda _b, wid=w["id"], v=vid: self.add_widget_preset(wid, v))
+                vrow.append(vb)
+            card.append(vrow)
+
+            foot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            is_on = w["id"] in installed_ids
+            btn = Gtk.Button(label="Убрать со стола" if is_on else "Добавить на рабочий стол")
+            btn.add_css_class("cc-chip" if is_on else "cc-chip-on")
+            btn.set_hexpand(True)
+            if is_on:
+                btn.connect("clicked", lambda _b, wid=w["id"]: self.remove_widget_preset(wid))
+            else:
+                btn.connect("clicked", lambda _b, wid=w["id"], v=w.get("variant", ""): self.add_widget_preset(wid, v))
+            foot.append(btn)
+            card.append(foot)
+            grid.attach(card, idx % 2, idx // 2, 1, 1)
+        self.list_container.append(grid)
+
+    def add_widget_preset(self, wid: str, variant: str) -> None:
+        subprocess.run(["nothing-widget-sdk", "add-preset", wid, variant], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.set_status(f"Виджет {wid} добавлен на рабочий стол (Super+Shift+D для перемещения)")
+        self.populate_cards()
+
+    def remove_widget_preset(self, wid: str) -> None:
+        subprocess.run(["nothing-widget-sdk", "remove", wid], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.set_status(f"Виджет {wid} убран с рабочего стола")
+        self.populate_cards()
+
+    def render_widget_builder(self) -> None:
+        sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        sec.add_css_class("hub-section")
+        h = Gtk.Label(label="КОНСТРУКТОР СВОЕГО ВИДЖЕТА И SDK ДЛЯ ПРИЛОЖЕНИЙ", xalign=0)
+        h.add_css_class("w-kicker")
+        sec.append(h)
+
+        title_e = Gtk.Entry()
+        title_e.set_placeholder_text("Название виджета (например: КУРС BTC или СЕРВЕР)")
+        val_e = Gtk.Entry()
+        val_e.set_placeholder_text("Начальный текст или метрика (например: ОНЛАЙН)")
+        cmd_e = Gtk.Entry()
+        cmd_e.set_placeholder_text("Команда обновления (например: uptime -p) — опционально")
+        click_e = Gtk.Entry()
+        click_e.set_placeholder_text("Команда при клике (например: nothing-terminal -e btop)")
+        for e in (title_e, val_e, cmd_e, click_e):
+            sec.append(e)
+
+        sel = {"style": "glass", "size": "2x1"}
+        srow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        style_btns = {}
+
+        def _pick_style(chosen: str):
+            sel["style"] = chosen
+            for sk, sb in style_btns.items():
+                sb.remove_css_class("cc-chip")
+                sb.remove_css_class("cc-chip-on")
+                sb.add_css_class("cc-chip-on" if sk == chosen else "cc-chip")
+
+        for sid, slbl in (("glass", "Стекло"), ("dot_matrix", "Dot-Matrix"), ("inverted", "Белая пилюля"), ("crimson", "Красный")):
+            b = Gtk.Button(label=slbl)
+            b.add_css_class("cc-chip-on" if sid == sel["style"] else "cc-chip")
+            b.set_hexpand(True)
+            b.connect("clicked", lambda _b, x=sid: _pick_style(x))
+            style_btns[sid] = b
+            srow.append(b)
+        sec.append(srow)
+
+        create_btn = Gtk.Button(label="Создать и разместить виджет на рабочем столе")
+        create_btn.add_css_class("cc-chip-on")
+
+        def _create(_b):
+            name = title_e.get_text().strip() or "МОЙ ВИДЖЕТ"
+            wid = "user_" + "".join(c.lower() if c.isalnum() else "_" for c in name)[:20]
+            manifest = {
+                "id": wid,
+                "title": name.upper(),
+                "subtitle": "Пользовательский виджет",
+                "value": val_e.get_text().strip() or "●",
+                "kind": "command" if cmd_e.get_text().strip() else "button",
+                "command": cmd_e.get_text().strip(),
+                "click_cmd": click_e.get_text().strip(),
+                "style": sel["style"],
+                "size": sel["size"],
+                "icon": "apps",
+                "x": 1036,
+                "y": 140,
+                "enabled": True,
+            }
+            tmp = Path("/tmp/nothing_new_widget.json")
+            tmp.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+            subprocess.run(["nothing-widget-sdk", "register", str(tmp)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.set_status(f"Создан виджет «{name}» — перетащите его через Super+Shift+D")
+
+        create_btn.connect("clicked", _create)
+        sec.append(create_btn)
+
+        sdk_lbl = Gtk.Label(
+            label="SDK для разработчиков приложений: поместите JSON-манифест в /usr/share/nothingarch/widgets/ или выполните nothing-widget-sdk register widget.json",
+            xalign=0,
+            wrap=True,
+        )
+        sdk_lbl.add_css_class("w-sub")
+        sec.append(sdk_lbl)
+        self.list_container.append(sec)
+
+    def set_status(self, text: str) -> None:
+        self.status_text = text
+        if self.status_lbl is not None:
+            self.status_lbl.set_text(text)
+
+    def run_pkg_action(self, item: dict, remove: bool = False) -> None:
+        if self.busy_id is not None:
+            return
+        self.busy_id = item["id"]
+        verb = "Удаление" if remove else "Установка"
+        self.set_status(f"{verb}: {item['name']}...")
+        self.populate_cards()
+
+        def _worker():
+            if item["source"] == "pacman":
+                cmd = ["pkexec", "pacman", "-Rns" if remove else "-S", "--noconfirm", item["pkg"]]
+            else:
+                if not remove:
+                    subprocess.run(["flatpak", "remote-add", "--if-not-exists", "flathub", "https://dl.flathub.org/repo/flathub.flatpakrepo"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                cmd = ["flatpak", "uninstall" if remove else "install", "-y", item["pkg"]] if remove else ["flatpak", "install", "-y", "flathub", item["pkg"]]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            ok = res.returncode == 0
+            msg = f"Готово: {item['name']} ({'удалено' if remove else 'установлено'})" if ok else f"Ошибка {verb.lower()}: {item['name']}"
+
+            def _done():
+                self.busy_id = None
+                self.set_status(msg)
+                self.populate_cards()
+                return False
+
+            GLib.idle_add(_done)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def install_starter_bundle(self) -> None:
+        if self.busy_id is not None:
+            return
+        pac_pkgs = [it["pkg"] for it in CATALOG if it["id"] in STARTER_BUNDLE and it["source"] == "pacman"]
+        fp_pkgs = [it["pkg"] for it in CATALOG if it["id"] in STARTER_BUNDLE and it["source"] == "flatpak"]
+        self.busy_id = "bundle"
+        self.set_status("Установка набора новичка (Telegram, VLC, LibreOffice, Ark, Bottles)...")
+        self.populate_cards()
+
+        def _worker():
+            if pac_pkgs:
+                subprocess.run(["pkexec", "pacman", "-S", "--needed", "--noconfirm"] + pac_pkgs)
+            if fp_pkgs:
+                subprocess.run(["flatpak", "remote-add", "--if-not-exists", "flathub", "https://dl.flathub.org/repo/flathub.flatpakrepo"])
+                for fp in fp_pkgs:
+                    subprocess.run(["flatpak", "install", "-y", "flathub", fp])
+
+            def _done():
+                self.busy_id = None
+                self.set_status("Набор новичка успешно установлен!")
+                self.populate_cards()
+                return False
+
+            GLib.idle_add(_done)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+
+def main() -> None:
+    cat = "windows"
+    if len(sys.argv) > 1 and sys.argv[1].startswith("--cat="):
+        cat = sys.argv[1].split("=", 1)[1]
+    app = NothingStore(initial_cat=cat)
+    app.run([])
+
+
+if __name__ == "__main__":
+    main()

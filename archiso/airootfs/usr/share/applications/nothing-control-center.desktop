@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Центр управления
+Name[en]=Control Center
+Comment=Быстрые переключатели Wi-Fi, Bluetooth, звук, яркость и питание
+Exec=nothing-control-center
+Icon=/usr/share/icons/nothingarch/nothingarch-logo.svg
+Terminal=false
+Categories=Settings;System;
+Keywords=control;center;wifi;bluetooth;центр;управления;

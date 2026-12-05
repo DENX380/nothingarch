@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+import json
+import os
+import socket
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "/usr/local/lib/nothingarch")
+
+from agent_core import (
+    create_snapshot,
+    execute_action,
+    get_compact_os_context,
+    load_ai_cfg,
+    load_history,
+    rollback_snapshot,
+    run_agent_request,
+)
+
+from theme_css import load_state
+
+SOCK_PATH = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "nothing-agent.sock"
+
+
+def serve_daemon() -> None:
+    if not load_state().get("agent_enabled", True):
+        return
+    if SOCK_PATH.exists():
+        try:
+            SOCK_PATH.unlink()
+        except OSError:
+            pass
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(str(SOCK_PATH))
+    os.chmod(SOCK_PATH, 0o600)
+    srv.listen(8)
+    while True:
+        conn, _addr = srv.accept()
+        with conn:
+            try:
+                raw = conn.recv(65536).decode("utf-8", errors="ignore").strip()
+                req = json.loads(raw) if raw else {}
+                op = req.get("op", "ask")
+                if op == "status":
+                    resp = {"ok": True, "os": get_compact_os_context(), "cfg": load_ai_cfg()}
+                elif op == "rollback":
+                    ok, msg = rollback_snapshot(str(req.get("snapshot", "")))
+                    resp = {"ok": ok, "summary": msg}
+                elif op == "exec":
+                    snap = create_snapshot("ipc")
+                    res = execute_action(req.get("action", {}))
+                    resp = {"ok": res.get("ok", False), "snapshot": snap, "result": res}
+                else:
+                    resp = run_agent_request(str(req.get("prompt", "")), execute=bool(req.get("execute", True)))
+                conn.sendall((json.dumps(resp, ensure_ascii=False) + "\n").encode("utf-8"))
+            except Exception as exc:
+                conn.sendall((json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False) + "\n").encode("utf-8"))
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    cmd = args[0] if args else "status"
+
+    if cmd == "daemon":
+        serve_daemon()
+        return
+
+    if cmd == "status":
+        print(json.dumps({"os": get_compact_os_context(), "cfg": load_ai_cfg()}, indent=2, ensure_ascii=False))
+        return
+
+    if cmd == "history":
+        print(json.dumps(load_history(), indent=2, ensure_ascii=False))
+        return
+
+    if cmd == "rollback":
+        ok, msg = rollback_snapshot(args[1] if len(args) > 1 else "")
+        print(msg)
+        sys.exit(0 if ok else 1)
+
+    if cmd == "exec" and len(args) >= 2:
+        act = json.loads(args[1])
+        snap = create_snapshot("cli")
+        res = execute_action(act)
+        print(json.dumps({"snapshot": snap, "result": res}, indent=2, ensure_ascii=False))
+        return
+
+    if cmd == "ask" and len(args) >= 2:
+        prompt = " ".join(args[1:])
+        res = run_agent_request(prompt, execute=True)
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        return
+
+    print("Использование: nothing-agentd {daemon|status|ask <запрос>|exec <json>|history|rollback}")
+    sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

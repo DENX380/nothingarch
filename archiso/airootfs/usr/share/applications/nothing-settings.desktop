@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Настройки NothingArch
+Name[en]=NothingArch Settings
+Comment=Внешний вид Liquid Glass, виджеты, ноутбук и параметры системы
+Exec=nothing-settings
+Icon=/usr/share/icons/nothingarch/nothingarch-logo.svg
+Terminal=false
+Categories=Settings;System;
+Keywords=settings;theme;glass;widgets;настройки;тема;обои;
+StartupWMClass=org.nothingarch.settings

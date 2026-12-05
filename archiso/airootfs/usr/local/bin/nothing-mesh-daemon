@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+import json
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+sys.path.insert(0, "/usr/local/lib/nothingarch")
+from theme_css import STATE_PATH, load_state, save_state
+
+ECO_PATH = Path.home() / ".config" / "nothingarch" / "ecosystem.json"
+PEERS_PATH = Path.home() / ".config" / "nothingarch" / "mesh_peers.json"
+DISCOVERY_PORT = 47910
+SYNC_PORT = 47911
+HOSTNAME = socket.gethostname()
+NODE_ID = f"{HOSTNAME}-{os.getuid()}"
+SYNC_KEYS = (
+    "theme",
+    "wallpaper",
+    "accent",
+    "glass_opacity",
+    "blur_size",
+    "blur_passes",
+    "rounding",
+    "note_text",
+)
+
+
+def load_eco() -> dict:
+    try:
+        return json.loads(ECO_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return {"mesh_sync": True, "essential_sync": True, "shared_clipboard": True}
+
+
+def get_local_ip() -> str:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))
+        return s.getsockname()[0]
+    except Exception:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def read_clipboard() -> str:
+    try:
+        res = subprocess.run(["wl-paste", "--no-newline"], capture_output=True, text=True, timeout=1.0)
+        if res.returncode == 0 and len(res.stdout) <= 8192:
+            return res.stdout
+    except Exception:
+        pass
+    return ""
+
+
+def write_clipboard(text: str) -> None:
+    try:
+        subprocess.run(["wl-copy"], input=text, text=True, timeout=1.0)
+    except Exception:
+        pass
+
+
+class MeshService:
+    def __init__(self):
+        self.peers = {}
+        self.lock = threading.Lock()
+        self.last_state_mtime = 0.0
+        self.last_clip = ""
+        self.suppress_until = 0.0
+        self._last_peers_json = None
+        self._eco_mtime = -1.0
+        self._eco_cache = {"mesh_sync": True, "essential_sync": True, "shared_clipboard": True}
+
+    def get_eco(self) -> dict:
+        try:
+            mt = ECO_PATH.stat().st_mtime if ECO_PATH.exists() else 0.0
+            if mt != self._eco_mtime:
+                self._eco_mtime = mt
+                self._eco_cache = load_eco()
+        except Exception:
+            pass
+        return self._eco_cache
+
+    def save_peers(self) -> None:
+        now = time.time()
+        with self.lock:
+            alive = {k: v for k, v in self.peers.items() if now - v.get("seen", 0) < 45.0}
+            self.peers = alive
+        raw = json.dumps(
+            [{"node_id": v["node_id"], "hostname": v["hostname"], "ip": v["ip"], "port": v["port"]} for v in alive.values()],
+            indent=2,
+            ensure_ascii=False,
+        ) + "\n"
+        if raw != self._last_peers_json:
+            self._last_peers_json = raw
+            PEERS_PATH.parent.mkdir(parents=True, exist_ok=True)
+            PEERS_PATH.write_text(raw, encoding="utf-8")
+
+    def broadcast_loop(self) -> None:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        while True:
+            eco = self.get_eco()
+            if eco.get("mesh_sync", True):
+                msg = json.dumps({
+                    "type": "nothingarch_mesh_hello",
+                    "node_id": NODE_ID,
+                    "hostname": HOSTNAME,
+                    "ip": get_local_ip(),
+                    "port": SYNC_PORT,
+                }).encode("utf-8")
+                try:
+                    sock.sendto(msg, ("255.255.255.255", DISCOVERY_PORT))
+                except Exception:
+                    pass
+            self.save_peers()
+            time.sleep(15.0)
+
+    def discovery_listener(self) -> None:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(("", DISCOVERY_PORT))
+        except Exception:
+            return
+        while True:
+            try:
+                data, addr = sock.recvfrom(4096)
+                pkt = json.loads(data.decode("utf-8", errors="ignore"))
+                if pkt.get("type") != "nothingarch_mesh_hello":
+                    continue
+                nid = pkt.get("node_id")
+                if not nid or nid == NODE_ID:
+                    continue
+                with self.lock:
+                    self.peers[nid] = {
+                        "node_id": nid,
+                        "hostname": pkt.get("hostname", addr[0]),
+                        "ip": addr[0],
+                        "port": int(pkt.get("port", SYNC_PORT)),
+                        "seen": time.time(),
+                    }
+            except Exception:
+                pass
+
+    def send_payload(self, payload: dict) -> None:
+        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        with self.lock:
+            targets = list(self.peers.values())
+        for peer in targets:
+            try:
+                with socket.create_connection((peer["ip"], peer["port"]), timeout=1.2) as conn:
+                    conn.sendall(raw)
+            except Exception:
+                pass
+
+    def tcp_server(self) -> None:
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            srv.bind(("", SYNC_PORT))
+            srv.listen(8)
+        except Exception:
+            return
+        while True:
+            try:
+                conn, _addr = srv.accept()
+                with conn:
+                    conn.settimeout(2.0)
+                    chunks = []
+                    while True:
+                        buf = conn.recv(8192)
+                        if not buf:
+                            break
+                        chunks.append(buf)
+                    if not chunks:
+                        continue
+                    pkt = json.loads(b"".join(chunks).decode("utf-8", errors="ignore"))
+                    self.handle_incoming(pkt)
+            except Exception:
+                pass
+
+    def handle_incoming(self, pkt: dict) -> None:
+        if pkt.get("node_id") == NODE_ID:
+            return
+        eco = load_eco()
+        if not eco.get("mesh_sync", True):
+            return
+        kind = pkt.get("kind")
+        if kind == "state":
+            incoming = pkt.get("data", {})
+            st = load_state()
+            changed = False
+            for k in SYNC_KEYS:
+                if k == "note_text" and not eco.get("essential_sync", True):
+                    continue
+                if k in incoming and st.get(k) != incoming[k]:
+                    st[k] = incoming[k]
+                    changed = True
+            if changed:
+                self.suppress_until = time.time() + 2.5
+                save_state(st)
+                if STATE_PATH.exists():
+                    self.last_state_mtime = STATE_PATH.stat().st_mtime
+                subprocess.Popen(["nothing-theme", "apply"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif kind == "clipboard" and eco.get("shared_clipboard", True):
+            txt = pkt.get("text", "")
+            if txt and txt != self.last_clip:
+                self.last_clip = txt
+                self.suppress_until = time.time() + 1.5
+                write_clipboard(txt)
+
+    def watch_local_loop(self) -> None:
+        if STATE_PATH.exists():
+            self.last_state_mtime = STATE_PATH.stat().st_mtime
+        while True:
+            with self.lock:
+                has_peers = bool(self.peers)
+            if not has_peers:
+                time.sleep(5.0)
+                continue
+            time.sleep(2.5)
+            eco = self.get_eco()
+            if not eco.get("mesh_sync", True) or time.time() < self.suppress_until:
+                continue
+            if STATE_PATH.exists():
+                mt = STATE_PATH.stat().st_mtime
+                if mt > self.last_state_mtime:
+                    self.last_state_mtime = mt
+                    st = load_state()
+                    subset = {k: st.get(k) for k in SYNC_KEYS if k in st}
+                    self.send_payload({"node_id": NODE_ID, "kind": "state", "data": subset})
+            if eco.get("shared_clipboard", True):
+                cur_clip = read_clipboard()
+                if cur_clip and cur_clip != self.last_clip:
+                    self.last_clip = cur_clip
+                    self.send_payload({"node_id": NODE_ID, "kind": "clipboard", "text": cur_clip})
+
+    def run(self) -> None:
+        for fn in (self.discovery_listener, self.tcp_server, self.broadcast_loop):
+            threading.Thread(target=fn, daemon=True).start()
+        self.watch_local_loop()
+
+
+def main() -> None:
+    if len(sys.argv) > 1 and sys.argv[1] == "peers":
+        if PEERS_PATH.exists():
+            print(PEERS_PATH.read_text(encoding="utf-8"))
+        else:
+            print("[]")
+        return
+    MeshService().run()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+APP_DIR="$HOME/.local/share/applications"
+mkdir -p "$APP_DIR"
+
+HIDE_LIST=(
+    foot.desktop
+    foot-server.desktop
+    footclient.desktop
+    kitty.desktop
+    kitty-open.desktop
+    htop.desktop
+    lstopo.desktop
+    xfce4-about.desktop
+    xgps.desktop
+    xgpsspeed.desktop
+    qv4l2.desktop
+    qvidcap.desktop
+    rofi.desktop
+    rofi-theme-selector.desktop
+    scrcpy.desktop
+    scrcpy-console.desktop
+    qemu.desktop
+    thunar.desktop
+    thunar-bulk-rename.desktop
+    thunar-settings.desktop
+    blueman-adapters.desktop
+    nm-applet.desktop
+    nm-connection-editor.desktop
+    gkbd-keyboard-display.desktop
+    nvim.desktop
+    vim.desktop
+    avahi-discover.desktop
+    bssh.desktop
+    bvnc.desktop
+    uxterm.desktop
+    xterm.desktop
+    org.kde.kdeconnect.sms.desktop
+    org.kde.kdeconnect.nonplasma.desktop
+    org.kde.kdeconnect.handler.desktop
+    org.kde.kdeconnect.daemon.desktop
+    org.kde.kiod6.desktop
+    org.kde.ksecretd.desktop
+    org.kde.kwalletd.desktop
+    org.gnupg.pinentry-qt.desktop
+    ktelnetservice6.desktop
+    cartes-geo-handler.desktop
+    google-maps-geo-handler.desktop
+    openstreetmap-geo-handler.desktop
+    wheelmap-geo-handler.desktop
+)
+
+for entry in "${HIDE_LIST[@]}"; do
+    printf '[Desktop Entry]\nType=Application\nName=Hidden\nExec=true\nHidden=true\nNoDisplay=true\n' > "$APP_DIR/$entry"
+done
+
+if command -v xdg-mime >/dev/null 2>&1; then
+    if [[ -f /usr/share/applications/org.gnome.Nautilus.desktop ]]; then
+        xdg-mime default org.gnome.Nautilus.desktop inode/directory 2>/dev/null || true
+    elif [[ -f /usr/share/applications/thunar.desktop ]]; then
+        xdg-mime default thunar.desktop inode/directory 2>/dev/null || true
+    fi
+fi

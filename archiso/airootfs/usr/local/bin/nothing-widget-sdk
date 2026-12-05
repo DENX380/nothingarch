@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+USER_WIDGETS_DIR = Path.home() / ".config" / "nothingarch" / "custom_widgets"
+SYS_WIDGETS_DIR = Path("/usr/share/nothingarch/widgets")
+
+NOTHING_WIDGET_CATALOG = [
+    {
+        "id": "nothing_weather",
+        "title": "ПОГОДА",
+        "subtitle": "Текущая температура",
+        "value": "—",
+        "kind": "command",
+        "command": "curl -fsSm 2 'https://wttr.in/?format=%t' 2>/dev/null || echo '—'",
+        "click_cmd": "firefox https://wttr.in",
+        "icon": "weather",
+        "style": "glass",
+        "variants": [
+            ("dot_pill", "Компактный 1×1"),
+            ("glass_card", "Карточка 2×1"),
+        ],
+        "variant": "glass_card",
+        "size": "2x1",
+        "x": 1036,
+        "y": 64,
+    },
+    {
+        "id": "nothing_clock_mini",
+        "title": "ЧАСЫ",
+        "subtitle": "Текущее время",
+        "value": "00:00",
+        "kind": "command",
+        "command": "date +%H:%M",
+        "click_cmd": "nothing-settings --tab=appearance",
+        "icon": "clock",
+        "style": "dot_matrix",
+        "variants": [
+            ("classic", "Стандартный"),
+            ("radar", "Матричный"),
+        ],
+        "variant": "radar",
+        "size": "1x1",
+        "x": 1036,
+        "y": 196,
+    },
+    {
+        "id": "nothing_pomodoro",
+        "title": "ТАЙМЕР ФОКУСА",
+        "subtitle": "Сессия 25 минут",
+        "value": "25:00",
+        "kind": "button",
+        "command": "",
+        "click_cmd": "sh -c 'notify-send Таймер \"25 минут запущено\" && (sleep 1500 && notify-send Таймер \"Время вышло\") &'",
+        "icon": "timer",
+        "style": "crimson",
+        "variants": [
+            ("red_dot", "Красный акцент"),
+            ("minimal", "Матовое стекло"),
+        ],
+        "variant": "red_dot",
+        "size": "1x1",
+        "x": 1188,
+        "y": 196,
+    },
+    {
+        "id": "nothing_ram_monitor",
+        "title": "ПАМЯТЬ ОЗУ",
+        "subtitle": "Использование памяти",
+        "value": "—",
+        "kind": "command",
+        "command": "free -h | awk '/^Mem:/{print $3\" / \"$2}'",
+        "click_cmd": "nothing-terminal -e btop",
+        "icon": "sliders",
+        "style": "glass",
+        "variants": [
+            ("compact", "Карточка 2×1"),
+            ("minimal", "Минимализм"),
+        ],
+        "variant": "compact",
+        "size": "2x1",
+        "x": 1036,
+        "y": 336,
+    },
+    {
+        "id": "nothing_world_clock",
+        "title": "МИРОВЫЕ ЧАСЫ",
+        "subtitle": "Москва / Лондон",
+        "value": "—",
+        "kind": "command",
+        "command": "printf '%s / %s' \"$(TZ=Europe/Moscow date +%H:%M)\" \"$(TZ=Europe/London date +%H:%M)\"",
+        "click_cmd": "nothing-settings",
+        "icon": "clock",
+        "style": "dot_matrix",
+        "variants": [
+            ("dual", "2 города"),
+            ("triple", "3 города"),
+        ],
+        "variant": "dual",
+        "size": "2x1",
+        "x": 1036,
+        "y": 462,
+    },
+    {
+        "id": "nothing_disk_free",
+        "title": "ДИСК",
+        "subtitle": "Свободно на корневом разделе",
+        "value": "—",
+        "kind": "command",
+        "command": "df -h / | awk 'NR==2{print $4\" свободно\"}'",
+        "click_cmd": "nothing-files",
+        "icon": "files",
+        "style": "glass",
+        "variants": [
+            ("compact", "Компактный"),
+            ("expanded", "Подробный"),
+        ],
+        "variant": "compact",
+        "size": "2x1",
+        "x": 348,
+        "y": 346,
+    },
+    {
+        "id": "nothing_local_ip",
+        "title": "ЛОКАЛЬНЫЙ IP",
+        "subtitle": "Адрес в сети",
+        "value": "—",
+        "kind": "command",
+        "command": "ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i==\"src\") {print $(i+1); exit}}' || echo 'Офлайн'",
+        "click_cmd": "nothing-settings --tab=network",
+        "icon": "wifi",
+        "style": "glass",
+        "variants": [
+            ("card", "Карточка 2×1"),
+            ("pill", "Компактный"),
+        ],
+        "variant": "card",
+        "size": "2x1",
+        "x": 348,
+        "y": 208,
+    },
+    {
+        "id": "nothing_quick_hub",
+        "title": "БЫСТРЫЙ ЗАПУСК",
+        "subtitle": "VPN · ИИ · ВМ",
+        "value": "ОТКРЫТЬ",
+        "kind": "button",
+        "command": "",
+        "click_cmd": "nothing-vpn",
+        "icon": "vpn",
+        "style": "glass",
+        "variants": [
+            ("launcher", "VPN / ИИ / ВМ"),
+            ("focus", "Настройки"),
+        ],
+        "variant": "launcher",
+        "size": "2x1",
+        "x": 348,
+        "y": 62,
+    },
+]
+
+
+def reload_widgets_daemon() -> None:
+    pid_file = Path("/tmp/nothing-widgets.pid")
+    if pid_file.exists():
+        try:
+            os.kill(int(pid_file.read_text(encoding="utf-8").strip()), 10)
+        except Exception:
+            pass
+
+
+def list_installed_widgets() -> list:
+    items = {}
+    for folder in (SYS_WIDGETS_DIR, USER_WIDGETS_DIR):
+        if not folder.exists():
+            continue
+        for p in sorted(folder.glob("*.json")):
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+                wid = data.get("id") or p.stem
+                data["id"] = wid
+                data["_path"] = str(p)
+                items[wid] = data
+            except Exception:
+                pass
+    return list(items.values())
+
+
+def install_manifest(manifest: dict) -> Path:
+    USER_WIDGETS_DIR.mkdir(parents=True, exist_ok=True)
+    wid = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(manifest.get("id", "custom_widget")))
+    manifest["id"] = wid
+    manifest.setdefault("enabled", True)
+    manifest.setdefault("x", 1036)
+    manifest.setdefault("y", 64)
+    manifest.setdefault("style", "glass")
+    manifest.setdefault("size", "2x1")
+    out = USER_WIDGETS_DIR / f"{wid}.json"
+    out.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    reload_widgets_daemon()
+    return out
+
+
+def remove_widget(wid: str) -> None:
+    target = USER_WIDGETS_DIR / f"{wid}.json"
+    if target.exists():
+        target.unlink()
+    reload_widgets_daemon()
+
+
+def main() -> None:
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "list"
+    if cmd == "list":
+        print(json.dumps(list_installed_widgets(), indent=2, ensure_ascii=False))
+    elif cmd == "catalog":
+        print(json.dumps(NOTHING_WIDGET_CATALOG, indent=2, ensure_ascii=False))
+    elif cmd == "add-preset" and len(sys.argv) > 2:
+        wid = sys.argv[2]
+        variant = sys.argv[3] if len(sys.argv) > 3 else ""
+        for item in NOTHING_WIDGET_CATALOG:
+            if item["id"] == wid:
+                m = dict(item)
+                if variant:
+                    m["variant"] = variant
+                install_manifest(m)
+                print(f"ADDED:{wid}")
+                return
+        sys.exit(1)
+    elif cmd == "register" and len(sys.argv) > 2:
+        src = Path(sys.argv[2])
+        data = json.loads(src.read_text(encoding="utf-8"))
+        out = install_manifest(data)
+        print(f"REGISTERED:{out}")
+    elif cmd == "remove" and len(sys.argv) > 2:
+        remove_widget(sys.argv[2])
+        print(f"REMOVED:{sys.argv[2]}")
+    else:
+        print("Использование: nothing-widget-sdk {list|catalog|add-preset <id> [variant]|register <file.json>|remove <id>}")
+
+
+if __name__ == "__main__":
+    main()

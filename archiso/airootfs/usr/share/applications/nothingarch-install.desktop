@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Установить NothingArch
+Name[en]=Install NothingArch
+Comment=Установить NothingArch 3.5 на диск компьютера или ноутбука
+Exec=nothing-terminal --class nothingarch-installer -e sudo nothingarch-install
+Icon=/usr/share/icons/nothingarch/nothingarch-logo.svg
+Terminal=false
+Categories=System;
+Keywords=install;arch;disk;установка;

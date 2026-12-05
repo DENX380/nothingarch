@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Nothing Essential AI
+Name[en]=Nothing Essential AI
+Comment=Локальные ИИ-модели Ollama и облачные API в стиле Nothing OS
+Exec=nothing-ai
+Icon=/usr/share/icons/nothingarch/nothingarch-logo.svg
+Terminal=false
+Categories=Utility;Development;
+Keywords=ai;llm;ollama;gemini;gpt;ии;чат;
+StartupWMClass=org.nothingarch.ai

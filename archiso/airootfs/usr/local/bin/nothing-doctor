@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+RED='\033[38;2;215;25;33m'
+GREEN='\033[38;2;38;201;120m'
+WHITE='\033[1;37m'
+DIM='\033[0;90m'
+RESET='\033[0m'
+
+ok() { printf "  ${GREEN}●${RESET} %-34s %s\n" "$1" "$2"; }
+warn() { printf "  ${RED}●${RESET} %-34s %s\n" "$1" "$2"; }
+
+printf "\n${WHITE}======================================================${RESET}\n"
+printf "${RED}  ● ${WHITE}NOTHINGARCH 3.5 // ДИАГНОСТИКА СИСТЕМЫ${RESET}\n"
+printf "${WHITE}======================================================${RESET}\n\n"
+
+ok "Ядро Linux" "$(uname -r)"
+ok "Локаль системы" "${LANG:-не задана}"
+if command -v nothing-hw-detect >/dev/null 2>&1; then
+    HW_EFF="$(nothing-hw-detect effective 2>/dev/null || echo desktop)"
+    if [[ "$HW_EFF" == "laptop" ]]; then
+        ok "Профиль устройства" "Ноутбук (тачпад-жесты macOS активны)"
+    else
+        ok "Профиль устройства" "Настольный ПК (режим мыши и производительности)"
+    fi
+fi
+
+if pgrep -x Hyprland >/dev/null 2>&1; then
+    ok "Композитор Hyprland" "Запущен (${WAYLAND_DISPLAY:-wayland-1})"
+else
+    warn "Композитор Hyprland" "Не активен"
+fi
+
+if pgrep -x waybar >/dev/null 2>&1; then
+    ok "Верхняя панель Waybar" "Активна"
+else
+    warn "Верхняя панель Waybar" "Не запущена"
+fi
+
+if [[ -f /tmp/nothing-widgets.pid ]] && kill -0 "$(cat /tmp/nothing-widgets.pid)" 2>/dev/null; then
+    ok "Стеклянные виджеты и док" "Активны (PID $(cat /tmp/nothing-widgets.pid))"
+else
+    warn "Стеклянные виджеты и док" "Не запущены"
+fi
+
+if pgrep -x pipewire >/dev/null 2>&1; then
+    ok "Аудиосервер PipeWire" "Активен"
+else
+    warn "Аудиосервер PipeWire" "Не запущен"
+fi
+
+if lsmod 2>/dev/null | grep -q '^pcspkr '; then
+    warn "Спикер материнской платы (pcspkr)" "Загружен (может пищать)"
+else
+    ok "Спикер материнской платы (pcspkr)" "Отключён (тишина)"
+fi
+
+if command -v powerprofilesctl >/dev/null 2>&1; then
+    ok "Профиль питания" "$(powerprofilesctl get 2>/dev/null || echo balanced)"
+else
+    warn "Профиль питания" "power-profiles-daemon не найден"
+fi
+
+BAT_INFO="Питание от сети"
+for b in /sys/class/power_supply/BAT*; do
+    if [[ -f "$b/capacity" ]]; then
+        BAT_INFO="$(cat "$b/capacity")% ($(cat "$b/status" 2>/dev/null || echo OK))"
+        break
+    fi
+done
+ok "Батарея" "$BAT_INFO"
+
+if [[ -f /usr/share/fonts/TTF/Doto-Variable.ttf ]]; then
+    ok "Шрифт Doto Variable" "Установлен"
+else
+    warn "Шрифт Doto Variable" "Отсутствует"
+fi
+
+SVG_CNT=$(find /usr/share/icons/nothingarch/svg -name '*.svg' 2>/dev/null | wc -l || echo 0)
+ok "Векторные SVG-иконки" "${SVG_CNT} файлов"
+
+WALL_CNT=$(find /usr/share/backgrounds/nothingarch -name 'nothing-*.png' 2>/dev/null | wc -l || echo 0)
+ok "Обои 4K Liquid Glass" "${WALL_CNT} файлов"
+
+printf "\n${DIM}  Подсказка: Super + , открывает Центр настроек NothingArch.${RESET}\n\n"

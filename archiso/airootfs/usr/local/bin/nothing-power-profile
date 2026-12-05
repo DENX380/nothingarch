@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+get_profile() {
+    if command -v powerprofilesctl >/dev/null 2>&1; then
+        powerprofilesctl get 2>/dev/null || echo "balanced"
+    else
+        echo "balanced"
+    fi
+}
+
+CMD="${1:-status}"
+CUR="$(get_profile)"
+
+case "$CMD" in
+    power-saver|balanced|performance)
+        command -v powerprofilesctl >/dev/null 2>&1 && powerprofilesctl set "$CMD" 2>/dev/null || true
+        pkill -RTMIN+9 waybar 2>/dev/null || true
+        ;;
+    cycle)
+        case "$CUR" in
+            power-saver) NEXT="balanced"; LABEL="Баланс" ;;
+            balanced) NEXT="performance"; LABEL="Турбо" ;;
+            *) NEXT="power-saver"; LABEL="Эко" ;;
+        esac
+        command -v powerprofilesctl >/dev/null 2>&1 && powerprofilesctl set "$NEXT" 2>/dev/null || true
+        pkill -RTMIN+9 waybar 2>/dev/null || true
+        command -v notify-send >/dev/null 2>&1 && notify-send "Режим питания" "Переключено на: ${LABEL}" || true
+        ;;
+    status)
+        case "$CUR" in
+            power-saver) printf '{"text":"ЭКО","tooltip":"Энергосбережение (клик для смены)","class":"eco"}\n' ;;
+            performance) printf '{"text":"ТУРБО","tooltip":"Максимальная производительность","class":"perf"}\n' ;;
+            *) printf '{"text":"БАЛАНС","tooltip":"Сбалансированный режим","class":"bal"}\n' ;;
+        esac
+        ;;
+    *)
+        printf 'Использование: nothing-power-profile {power-saver|balanced|performance|cycle|status}\n' >&2
+        exit 1
+        ;;
+esac

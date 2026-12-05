@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+STATE_FILE="$HOME/.config/nothingarch/state.json"
+SOUNDS_DIR="/usr/share/sounds/nothingarch/stereo"
+
+is_enabled() {
+    if [[ ! -f "$STATE_FILE" ]]; then
+        echo "false"
+        return
+    fi
+    python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print('true' if d.get('sound_enabled', False) else 'false')" "$STATE_FILE" 2>/dev/null || echo "false"
+}
+
+CMD="${1:-status}"
+
+case "$CMD" in
+    play)
+        EVENT="${2:-bell}"
+        [[ "$(is_enabled)" != "true" ]] && exit 0
+        WAV="$SOUNDS_DIR/${EVENT}.wav"
+        [[ ! -f "$WAV" ]] && exit 0
+        if command -v paplay >/dev/null 2>&1; then
+            nohup timeout 2 paplay "$WAV" >/dev/null 2>&1 &
+        fi
+        ;;
+    toggle)
+        mkdir -p "$(dirname "$STATE_FILE")"
+        [[ ! -f "$STATE_FILE" ]] && printf '{"theme":"dark","wallpaper":"shapes","sound_enabled":false}\n' > "$STATE_FILE"
+        python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['sound_enabled']=not d.get('sound_enabled', False); open(p,'w').write(json.dumps(d,indent=2)+'\n')" "$STATE_FILE"
+        ;;
+    status)
+        is_enabled
+        ;;
+    *)
+        printf 'Usage: nothing-sound {play <event>|toggle|status}\n' >&2
+        exit 1
+        ;;
+esac

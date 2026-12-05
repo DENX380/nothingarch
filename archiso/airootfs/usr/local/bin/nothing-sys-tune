@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CMD="${1:-status}"
+shift || true
+
+read_swappiness() {
+    cat /proc/sys/vm/swappiness 2>/dev/null || echo 60
+}
+
+read_governor() {
+    cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo schedutil
+}
+
+read_ufw() {
+    if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -qi "Status: active"; then
+        echo true
+    else
+        echo false
+    fi
+}
+
+read_zram() {
+    if grep -q zram /proc/swaps 2>/dev/null; then
+        echo true
+    else
+        echo false
+    fi
+}
+
+case "$CMD" in
+    status)
+        printf '{"firewall":%s,"zram":%s,"swappiness":%s,"governor":"%s"}\n' \
+            "$(read_ufw)" "$(read_zram)" "$(read_swappiness)" "$(read_governor)"
+        ;;
+    firewall)
+        STATE="${1:-on}"
+        if [[ "$STATE" == "on" ]]; then
+            pkexec sh -c 'ufw default deny incoming && ufw default allow outgoing && ufw allow 1714:1764/tcp && ufw allow 1714:1764/udp && ufw allow 47910/udp && ufw allow 47911/tcp && ufw allow 8090/tcp && ufw --force enable'
+        else
+            pkexec ufw disable
+        fi
+        ;;
+    swappiness)
+        VAL="${1:-60}"
+        pkexec sh -c "printf 'vm.swappiness=%s\n' '${VAL}' > /etc/sysctl.d/99-nothingarch-tune.conf && sysctl -w vm.swappiness=${VAL}"
+        ;;
+    governor)
+        GOV="${1:-schedutil}"
+        pkexec sh -c "for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do [ -w \"\$g\" ] && echo '${GOV}' > \"\$g\"; done"
+        ;;
+    dns)
+        PRESET="${1:-auto}"
+        CON="$(nmcli -t -f NAME connection show --active 2>/dev/null | head -n 1 || true)"
+        [[ -z "$CON" ]] && exit 0
+        case "$PRESET" in
+            cloudflare)
+                nmcli connection modify "$CON" ipv4.ignore-auto-dns yes ipv4.dns "1.1.1.1 1.0.0.1"
+                ;;
+            quad9)
+                nmcli connection modify "$CON" ipv4.ignore-auto-dns yes ipv4.dns "9.9.9.9 149.112.112.112"
+                ;;
+            adguard)
+                nmcli connection modify "$CON" ipv4.ignore-auto-dns yes ipv4.dns "94.140.14.14 94.140.15.15"
+                ;;
+            *)
+                nmcli connection modify "$CON" ipv4.ignore-auto-dns no ipv4.dns ""
+                ;;
+        esac
+        nmcli connection up "$CON" >/dev/null 2>&1 || true
+        ;;
+    snapshot)
+        if command -v timeshift >/dev/null 2>&1; then
+            pkexec timeshift --create --comments "NothingArch $(date +%Y-%m-%d_%H:%M)"
+        else
+            command -v notify-send >/dev/null 2>&1 && notify-send "Снимки системы" "Timeshift не установлен" || true
+        fi
+        ;;
+    maintain)
+        exec nothing-terminal -e sh -c 'echo "● Обновление зеркал и системы NothingArch..."; sudo reflector --latest 10 --sort rate --save /etc/pacman.d/mirrorlist || true; sudo pacman -Syu; sudo pacman -Sc --noconfirm; read -p "Готово. Нажмите Enter..." _'
+        ;;
+    clean)
+        exec nothing-terminal -e sh -c 'echo "● Очистка кэша пакетов и лишних зависимостей..."; ORPHANS=$(pacman -Qtdq || true); [ -n "$ORPHANS" ] && sudo pacman -Rns $ORPHANS; sudo pacman -Sc --noconfirm; rm -rf "$HOME/.cache/thumbnails" "$HOME/.cache/fontconfig"; read -p "Готово. Нажмите Enter..." _'
+        ;;
+    optimize)
+        rm -rf "$HOME/.cache/thumbnails" "$HOME/.cache/mesa_shader_cache_db" 2>/dev/null || true
+        nothing-session-daemons >/dev/null 2>&1 || true
+        pkexec sh -c 'journalctl --vacuum-size=20M >/dev/null 2>&1 || true; pacman -Sc --noconfirm >/dev/null 2>&1 || true; python3 -m compileall -q /usr/local/lib/nothingarch >/dev/null 2>&1 || true; sysctl --system >/dev/null 2>&1 || true; sync; echo 3 > /proc/sys/vm/drop_caches' || true
+        command -v notify-send >/dev/null 2>&1 && notify-send "Оптимизация завершена" "Кэш очищен, параметры памяти и системные библиотеки ускорены" || true
+        ;;
+    *)
+        printf 'Использование: nothing-sys-tune {status|firewall on/off|swappiness 10/60/100|governor schedutil/performance/powersave|dns auto/cloudflare/quad9/adguard|snapshot|maintain|clean|optimize}\n' >&2
+        exit 1
+        ;;
+esac

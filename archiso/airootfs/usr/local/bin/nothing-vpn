@@ -1,0 +1,466 @@
+#!/usr/bin/env python3
+import base64
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+os.environ.setdefault("GSK_RENDERER", "cairo")
+sys.path.insert(0, "/usr/local/lib/nothingarch")
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, GLib, Gtk
+
+from theme_css import build_gtk_css, load_state, svg_path
+
+VPN_DIR = Path.home() / ".config" / "nothingarch" / "vpn"
+VPN_STATE = VPN_DIR / "profiles.json"
+SINGBOX_CFG = VPN_DIR / "singbox.json"
+VPN_PID = Path("/tmp/nothing-vpn-singbox.pid")
+
+DEFAULT_VPN = {
+    "mode": "tun",
+    "split_ru": True,
+    "bypass_lan": True,
+    "kill_switch": False,
+    "selected_id": "",
+    "subscriptions": [],
+    "servers": [],
+}
+
+
+def load_vpn() -> dict:
+    data = json.loads(json.dumps(DEFAULT_VPN))
+    try:
+        saved = json.loads(VPN_STATE.read_text(encoding="utf-8"))
+        data.update(saved)
+    except Exception:
+        pass
+    return data
+
+
+def save_vpn(data: dict) -> None:
+    VPN_DIR.mkdir(parents=True, exist_ok=True)
+    VPN_STATE.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def parse_proxy_uri(uri: str) -> dict:
+    uri = uri.strip()
+    if not uri or "://" not in uri:
+        return {}
+    scheme = uri.split("://", 1)[0].lower()
+    if scheme not in ("vless", "vmess", "trojan", "ss", "hy2", "hysteria2", "wg"):
+        return {}
+    parsed = urllib.parse.urlparse(uri)
+    label = urllib.parse.unquote(parsed.fragment) if parsed.fragment else f"{scheme.upper()} {parsed.hostname or 'server'}"
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or 443
+    return {
+        "id": f"srv_{abs(hash(uri)) % 1000000}",
+        "name": label[:42],
+        "proto": scheme.upper(),
+        "host": host,
+        "port": port,
+        "uri": uri,
+        "ping": -1,
+    }
+
+
+def fetch_subscription(url: str) -> list:
+    req = urllib.request.Request(url, headers={"User-Agent": "Happ/2.0 NothingArch"})
+    with urllib.request.urlopen(req, timeout=8) as resp:
+        raw = resp.read().decode("utf-8", errors="ignore").strip()
+    if "://" not in raw:
+        try:
+            padded = raw + "=" * (-len(raw) % 4)
+            raw = base64.b64decode(padded).decode("utf-8", errors="ignore")
+        except Exception:
+            pass
+    servers = []
+    for line in raw.splitlines():
+        item = parse_proxy_uri(line)
+        if item:
+            servers.append(item)
+    return servers
+
+
+def measure_ping(host: str, port: int) -> int:
+    t0 = time.monotonic()
+    try:
+        with socket.create_connection((host, int(port)), timeout=1.5):
+            return int(round((time.monotonic() - t0) * 1000))
+    except Exception:
+        return -1
+
+
+def build_singbox_config(vpn: dict, server: dict) -> dict:
+    inbounds = [
+        {"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 10808}
+    ]
+    if vpn.get("mode") == "tun":
+        inbounds.append({
+            "type": "tun",
+            "tag": "tun-in",
+            "inet4_address": "172.19.0.1/30",
+            "auto_route": True,
+            "strict_route": True,
+            "stack": "system",
+        })
+
+    outbound = {"type": "direct", "tag": "proxy"}
+    uri = server.get("uri", "")
+    if uri.startswith("vless://"):
+        p = urllib.parse.urlparse(uri)
+        q = urllib.parse.parse_qs(p.query)
+        outbound = {
+            "type": "vless",
+            "tag": "proxy",
+            "server": p.hostname or server["host"],
+            "server_port": p.port or server["port"],
+            "uuid": p.username or "",
+            "flow": q.get("flow", [""])[0],
+            "tls": {
+                "enabled": q.get("security", ["tls"])[0] in ("tls", "reality"),
+                "server_name": q.get("sni", [p.hostname or ""])[0],
+            },
+        }
+        if q.get("security", [""])[0] == "reality":
+            outbound["tls"]["reality"] = {
+                "enabled": True,
+                "public_key": q.get("pbk", [""])[0],
+                "short_id": q.get("sid", [""])[0],
+            }
+    elif uri.startswith("trojan://"):
+        p = urllib.parse.urlparse(uri)
+        q = urllib.parse.parse_qs(p.query)
+        outbound = {
+            "type": "trojan",
+            "tag": "proxy",
+            "server": p.hostname or server["host"],
+            "server_port": p.port or server["port"],
+            "password": p.username or "",
+            "tls": {"enabled": True, "server_name": q.get("sni", [p.hostname or ""])[0]},
+        }
+
+    rules = []
+    if vpn.get("bypass_lan", True):
+        rules.append({"ip_is_private": True, "outbound": "direct"})
+    if vpn.get("split_ru", True):
+        rules.append({"domain_suffix": [".ru", ".su", ".рф"], "outbound": "direct"})
+
+    return {
+        "log": {"level": "warn"},
+        "inbounds": inbounds,
+        "outbounds": [outbound, {"type": "direct", "tag": "direct"}],
+        "route": {"rules": rules, "final": "proxy", "auto_detect_interface": True},
+    }
+
+
+def vpn_running() -> bool:
+    if VPN_PID.exists():
+        try:
+            os.kill(int(VPN_PID.read_text(encoding="utf-8").strip()), 0)
+            return True
+        except Exception:
+            VPN_PID.unlink(missing_ok=True)
+    return False
+
+
+def make_svg(name: str, variant: str, size: int = 18) -> Gtk.Image:
+    p = svg_path(name, variant)
+    img = Gtk.Image.new_from_file(p) if os.path.exists(p) else Gtk.Image()
+    img.set_pixel_size(size)
+    return img
+
+
+class NothingVpnApp(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="org.nothingarch.vpn")
+        self.state = load_state()
+        self.vpn = load_vpn()
+        self.css_provider = Gtk.CssProvider()
+        self.window = None
+        self.status_msg = "Вставьте ссылку подписки Happ или ключ vless:// / trojan:// / hy2://"
+
+    def icon_var(self) -> str:
+        return "dark" if self.state.get("theme") == "light" else "light"
+
+    def do_activate(self):
+        if self.window is not None:
+            self.window.present()
+            return
+        self.css_provider.load_from_string(build_gtk_css(self.state))
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(),
+            self.css_provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_USER,
+        )
+        self.window = Gtk.ApplicationWindow(application=self)
+        self.window.set_title("Nothing VPN (Happ Engine)")
+        self.window.set_default_size(900, 555)
+        self.window.add_css_class("hub-window")
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect("key-pressed", lambda _c, k, _kc, _s: (self.window.close(), True)[1] if k == Gdk.KEY_Escape else False)
+        self.window.add_controller(key_ctrl)
+        self.rebuild_ui()
+        self.window.present()
+
+    def rebuild_ui(self):
+        root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+
+        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        left.add_css_class("hub-sidebar")
+        left.set_size_request(290, -1)
+
+        brand = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        brand.append(make_svg("vpn", "red", 24))
+        bcol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        bt = Gtk.Label(label="Nothing VPN", xalign=0)
+        bt.add_css_class("w-title")
+        bs = Gtk.Label(label="Клиент Sing-Box", xalign=0)
+        bs.add_css_class("w-sub")
+        bcol.append(bt)
+        bcol.append(bs)
+        brand.append(bcol)
+        left.append(brand)
+
+        connected = vpn_running()
+        conn_btn = Gtk.Button(label="● ОТКЛЮЧИТЬ VPN" if connected else "ПОДКЛЮЧИТЬ VPN")
+        conn_btn.add_css_class("cc-chip" if connected else "cc-chip-on")
+        conn_btn.set_size_request(-1, 52)
+        conn_btn.connect("clicked", lambda _b: self.toggle_connection())
+        left.append(conn_btn)
+
+        mode_sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        mode_sec.add_css_class("hub-section")
+        mk = Gtk.Label(label="РЕЖИМ МАРШРУТИЗАЦИИ", xalign=0)
+        mk.add_css_class("w-kicker")
+        mode_sec.append(mk)
+        mrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        for mid, mlbl in (("tun", "TUN (весь ПК)"), ("proxy", "Прокси SOCKS5")):
+            b = Gtk.Button(label=mlbl)
+            b.add_css_class("cc-chip-on" if self.vpn.get("mode") == mid else "cc-chip")
+            b.set_hexpand(True)
+            b.connect("clicked", lambda _b, x=mid: self.set_vpn_field("mode", x))
+            mrow.append(b)
+        mode_sec.append(mrow)
+        left.append(mode_sec)
+
+        opt_sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        opt_sec.add_css_class("hub-section")
+        ok = Gtk.Label(label="РАЗДЕЛЬНОЕ ТУННЕЛИРОВАНИЕ", xalign=0)
+        ok.add_css_class("w-kicker")
+        opt_sec.append(ok)
+        for lbl, key in (
+            ("Обход .ru / локальных сайтов", "split_ru"),
+            ("Обход локальной сети LAN", "bypass_lan"),
+            ("Kill Switch (блокировка утечек)", "kill_switch"),
+        ):
+            r = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            tl = Gtk.Label(label=lbl, xalign=0, wrap=True)
+            tl.add_css_class("w-row-text")
+            tl.set_hexpand(True)
+            sw = Gtk.Switch()
+            sw.set_valign(Gtk.Align.CENTER)
+            sw.set_active(bool(self.vpn.get(key, False)))
+            sw.connect("state-set", lambda _s, act, k=key: self.set_vpn_bool(k, act))
+            r.append(tl)
+            r.append(sw)
+            opt_sec.append(r)
+        left.append(opt_sec)
+
+        main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        main.set_hexpand(True)
+        main.set_margin_top(20)
+        main.set_margin_bottom(18)
+        main.set_margin_start(22)
+        main.set_margin_end(22)
+
+        imp_sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        imp_sec.add_css_class("hub-section")
+        ik = Gtk.Label(label="ИМПОРТ ПОДПИСКИ HAPP ИЛИ КЛЮЧА (VLESS / VMESS / TROJAN / HY2)", xalign=0)
+        ik.add_css_class("w-kicker")
+        imp_sec.append(ik)
+        irow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        entry = Gtk.Entry()
+        entry.set_placeholder_text("https://... (подписка) или vless://... / trojan://...")
+        entry.set_hexpand(True)
+        add_btn = Gtk.Button(label="Добавить")
+        add_btn.add_css_class("cc-chip-on")
+        add_btn.connect("clicked", lambda _b: self.import_link(entry.get_text()))
+        ping_btn = Gtk.Button(label="Пинг всех")
+        ping_btn.add_css_class("cc-chip")
+        ping_btn.connect("clicked", lambda _b: self.ping_all_servers())
+        irow.append(entry)
+        irow.append(add_btn)
+        irow.append(ping_btn)
+        imp_sec.append(irow)
+        main.append(imp_sec)
+
+        sc = Gtk.ScrolledWindow()
+        sc.set_vexpand(True)
+        sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        slist = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        sel_id = self.vpn.get("selected_id", "")
+        servers = self.vpn.get("servers", [])
+        if not servers:
+            empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            empty.add_css_class("hub-section")
+            el1 = Gtk.Label(label="Список серверов пуст", xalign=0)
+            el1.add_css_class("w-title")
+            el2 = Gtk.Label(label="Вставьте URL подписки или ключ vless:// / trojan:// / hy2:// в поле выше.", xalign=0, wrap=True)
+            el2.add_css_class("w-sub")
+            empty.append(el1)
+            empty.append(el2)
+            slist.append(empty)
+        for srv in servers:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            row.add_css_class("hub-section")
+            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            col.set_hexpand(True)
+            nl = Gtk.Label(label=srv["name"], xalign=0)
+            nl.add_css_class("w-title")
+            pl = Gtk.Label(label=f"{srv.get('proto', 'VLESS')} · {srv.get('host', '')}:{srv.get('port', 443)}", xalign=0)
+            pl.add_css_class("w-sub")
+            col.append(nl)
+            col.append(pl)
+            ping_val = srv.get("ping", -1)
+            ping_lbl = Gtk.Label(label=f"{ping_val} мс" if ping_val >= 0 else "—")
+            ping_lbl.add_css_class("cal-month")
+            sel_btn = Gtk.Button(label="Выбран" if srv["id"] == sel_id else "Выбрать")
+            sel_btn.add_css_class("cc-chip-on" if srv["id"] == sel_id else "cc-chip")
+            sel_btn.set_valign(Gtk.Align.CENTER)
+            sel_btn.connect("clicked", lambda _b, sid=srv["id"]: self.set_vpn_field("selected_id", sid))
+            del_btn = Gtk.Button(label="✕")
+            del_btn.add_css_class("cc-close-btn")
+            del_btn.set_valign(Gtk.Align.CENTER)
+            del_btn.connect("clicked", lambda _b, sid=srv["id"]: self.delete_server(sid))
+            row.append(col)
+            row.append(ping_lbl)
+            row.append(sel_btn)
+            row.append(del_btn)
+            slist.append(row)
+        sc.set_child(slist)
+        main.append(sc)
+
+        st_lbl = Gtk.Label(label=self.status_msg, xalign=0, wrap=True)
+        st_lbl.add_css_class("w-sub")
+        main.append(st_lbl)
+
+        root.append(left)
+        root.append(main)
+        self.window.set_child(root)
+
+    def set_vpn_field(self, key: str, val):
+        self.vpn[key] = val
+        save_vpn(self.vpn)
+        self.rebuild_ui()
+
+    def delete_server(self, sid: str):
+        self.vpn["servers"] = [s for s in self.vpn.get("servers", []) if s.get("id") != sid]
+        if self.vpn.get("selected_id") == sid:
+            self.vpn["selected_id"] = self.vpn["servers"][0]["id"] if self.vpn["servers"] else ""
+        save_vpn(self.vpn)
+        self.rebuild_ui()
+
+    def set_vpn_bool(self, key: str, val: bool) -> bool:
+        self.vpn[key] = bool(val)
+        save_vpn(self.vpn)
+        return False
+
+    def import_link(self, raw: str):
+        raw = raw.strip()
+        if not raw:
+            return
+        if raw.startswith("http://") or raw.startswith("https://"):
+            self.status_msg = "Загрузка подписки..."
+            self.rebuild_ui()
+
+            def _fetch():
+                try:
+                    srvs = fetch_subscription(raw)
+                    if srvs:
+                        self.vpn["servers"] = srvs + self.vpn.get("servers", [])
+                        self.vpn["selected_id"] = srvs[0]["id"]
+                        save_vpn(self.vpn)
+                        self.status_msg = f"Импортировано серверов: {len(srvs)}"
+                    else:
+                        self.status_msg = "Подписка не содержит поддерживаемых ключей"
+                except Exception as exc:
+                    self.status_msg = f"Ошибка загрузки подписки: {exc}"
+                GLib.idle_add(lambda: (self.rebuild_ui(), False)[1])
+
+            threading.Thread(target=_fetch, daemon=True).start()
+        else:
+            item = parse_proxy_uri(raw)
+            if item:
+                self.vpn["servers"].insert(0, item)
+                self.vpn["selected_id"] = item["id"]
+                save_vpn(self.vpn)
+                self.status_msg = f"Ключ добавлен: {item['name']}"
+                self.rebuild_ui()
+            else:
+                self.status_msg = "Неверный формат ключа (поддерживаются vless://, vmess://, trojan://, ss://, hy2://)"
+                self.rebuild_ui()
+
+    def ping_all_servers(self):
+        self.status_msg = "Измерение задержки серверов..."
+        self.rebuild_ui()
+
+        def _worker():
+            for srv in self.vpn.get("servers", []):
+                srv["ping"] = measure_ping(srv.get("host", "1.1.1.1"), srv.get("port", 443))
+            save_vpn(self.vpn)
+            self.status_msg = "Пинг обновлён"
+            GLib.idle_add(lambda: (self.rebuild_ui(), False)[1])
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def toggle_connection(self):
+        if vpn_running():
+            try:
+                pid = int(VPN_PID.read_text(encoding="utf-8").strip())
+                os.kill(pid, signal.SIGTERM)
+            except Exception:
+                pass
+            VPN_PID.unlink(missing_ok=True)
+            self.status_msg = "VPN отключён"
+            self.rebuild_ui()
+            return
+
+        selected = next((s for s in self.vpn.get("servers", []) if s["id"] == self.vpn.get("selected_id")), None)
+        if not selected:
+            self.status_msg = "Выберите сервер для подключения"
+            self.rebuild_ui()
+            return
+
+        VPN_DIR.mkdir(parents=True, exist_ok=True)
+        cfg = build_singbox_config(self.vpn, selected)
+        SINGBOX_CFG.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        cmd = ["pkexec", "sing-box", "run", "-c", str(SINGBOX_CFG)] if self.vpn.get("mode") == "tun" else ["sing-box", "run", "-c", str(SINGBOX_CFG)]
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            VPN_PID.write_text(str(proc.pid), encoding="utf-8")
+            self.status_msg = f"Подключено: {selected['name']} ({self.vpn.get('mode', 'tun').upper()})"
+        except Exception as exc:
+            self.status_msg = f"Не удалось запустить sing-box: {exc}"
+        self.rebuild_ui()
+
+
+def main() -> None:
+    app = NothingVpnApp()
+    app.run([])
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,67 @@
+{
+  "layer": "top",
+  "position": "top",
+  "height": 36,
+  "margin-top": 10,
+  "spacing": 0,
+  "modules-left": [],
+  "modules-center": [
+    "hyprland/workspaces",
+    "custom/notification",
+    "clock",
+    "network",
+    "pulseaudio",
+    "battery"
+  ],
+  "modules-right": [],
+  "hyprland/workspaces": {
+    "format": "{icon}",
+    "format-icons": {
+      "active": "━━",
+      "default": "•",
+      "empty": "•"
+    },
+    "persistent-workspaces": {
+      "*": 4
+    },
+    "on-click": "activate"
+  },
+  "custom/notification": {
+    "format": "󰂚",
+    "tooltip-format": "Уведомления (Super+N)",
+    "on-click": "swaync-client -t -sw",
+    "on-click-right": "swaync-client -d -sw"
+  },
+  "clock": {
+    "format": "{:%H : %M}",
+    "tooltip-format": "{:%A, %d %B %Y}",
+    "on-click": "nothing-control-center",
+    "on-click-right": "nothing-settings"
+  },
+  "network": {
+    "format-wifi": "󰤨",
+    "format-ethernet": "󰈀",
+    "format-disconnected": "󰤭",
+    "tooltip-format": "Сеть: {essid} ({ipaddr})",
+    "tooltip-format-disconnected": "Нет подключения",
+    "on-click": "nothing-control-center"
+  },
+  "pulseaudio": {
+    "format": "󰕾 {volume}",
+    "format-muted": "󰝟 0",
+    "tooltip-format": "Громкость: {volume}%",
+    "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+    "on-click-right": "nothing-control-center",
+    "scroll-step": 5
+  },
+  "battery": {
+    "states": {
+      "warning": 25,
+      "critical": 15
+    },
+    "format": "󰁹 {capacity}",
+    "format-charging": "󰂄 {capacity}",
+    "format-plugged": "󰚥 {capacity}",
+    "tooltip-format": "Заряд: {capacity}% ({timeTo})"
+  }
+}

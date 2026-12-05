@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+OUT_DIR="$HOME/Pictures/Screenshots"
+mkdir -p "$OUT_DIR"
+FILE="$OUT_DIR/nothingarch-$(date +%Y%m%d-%H%M%S).png"
+MODE="${1:-area}"
+
+case "$MODE" in
+    area)
+        GEOM="$(slurp)" || exit 0
+        grim -g "$GEOM" "$FILE"
+        ;;
+    full)
+        grim "$FILE"
+        ;;
+    *)
+        grim "$FILE"
+        ;;
+esac
+
+wl-copy < "$FILE"
+nothing-sound play screen-capture || true
+command -v notify-send >/dev/null 2>&1 && notify-send "NOTHINGARCH CAPTURE" "Saved to $FILE and copied to clipboard." || true

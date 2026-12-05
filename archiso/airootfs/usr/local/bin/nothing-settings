@@ -1,0 +1,1468 @@
+#!/usr/bin/env python3
+import copy
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+os.environ.setdefault("GSK_RENDERER", "cairo")
+sys.path.insert(0, "/usr/local/lib/nothingarch")
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
+
+from theme_css import (
+    ACCENT_PRESETS,
+    LAYOUT_PRESETS,
+    STYLE_PRESETS,
+    build_gtk_css,
+    load_hardware,
+    load_state,
+    save_state,
+    svg_path,
+)
+
+WALL_DIR = Path("/usr/share/backgrounds/nothingarch")
+WALL_ITEMS = [
+    ("liquid", "01 Жидкое стекло", "Световая волна"),
+    ("shapes", "02 Монолит", "Геометрия Nothing"),
+    ("glyph", "03 Глиф", "Точечный узор"),
+    ("silk", "04 Шёлк", "Мягкий градиент"),
+    ("prism", "05 Призма", "Рельефное стекло"),
+    ("orbit", "06 Орбита", "Кольцевой радар"),
+    ("aurora", "07 Поток", "Ледяное сияние"),
+    ("matrix", "08 Матрица", "Волна из точек"),
+    ("monochrome", "09 Монохром", "Строгий контраст"),
+    ("dune", "10 Дюна", "Тёплый горизонт"),
+    ("grid", "11 Сетка", "Технический чертёж"),
+    ("cosmos", "12 Космос", "Глубокое небо"),
+]
+WIDGET_LABELS = [
+    ("clock", "Часы", "Точечные часы на рабочем столе"),
+    ("calendar", "Календарь", "Месяц, число и день недели"),
+    ("connect", "Подключение", "Переключатели Wi-Fi и Bluetooth"),
+    ("media", "Медиаплеер", "Текущий трек и управление"),
+    ("activity", "Активность", "CPU, память и питание"),
+    ("note", "Заметка", "Текстовая карточка"),
+]
+SHORTCUTS = [
+    ("Super + ,", "Настройки"),
+    ("Super + S", "Магазин приложений"),
+    ("Super + G", "Экосистема Nothing"),
+    ("Super + Shift + D", "Перемещение виджетов"),
+    ("Super + A", "Центр управления"),
+    ("Super + Space", "Поиск приложений"),
+    ("Super + Return", "Терминал"),
+    ("Super + E", "Файлы"),
+    ("Super + V", "Буфер обмена"),
+    ("Super + Shift + T", "Тёмная / светлая тема"),
+    ("Super + Shift + W", "Следующие обои"),
+    ("Super + Shift + S", "Снимок области"),
+    ("Super + L", "Блокировка экрана"),
+    ("Super + Shift + E", "Меню питания"),
+]
+
+
+def run_bg(cmd: list) -> None:
+    try:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+
+def run_out(cmd: list, default: str = "") -> str:
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=1.5)
+        if res.returncode == 0:
+            return res.stdout.strip()
+    except Exception:
+        pass
+    return default
+
+
+def make_svg(name: str, variant: str, size: int = 18) -> Gtk.Image:
+    p = svg_path(name, variant)
+    img = Gtk.Image.new_from_file(p) if os.path.exists(p) else Gtk.Image()
+    img.set_pixel_size(size)
+    return img
+
+
+def get_volume_pct() -> int:
+    out = run_out(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"])
+    for token in out.split():
+        try:
+            return max(0, min(100, int(round(float(token) * 100))))
+        except ValueError:
+            continue
+    return 65
+
+
+def get_brightness_pct() -> int:
+    cur = run_out(["brightnessctl", "g"])
+    mx = run_out(["brightnessctl", "m"])
+    try:
+        if cur and mx and int(mx) > 0:
+            return max(10, min(100, int(round(int(cur) * 100 / int(mx)))))
+    except ValueError:
+        pass
+    return 80
+
+
+def get_wifi_state() -> tuple:
+    enabled = run_out(["nmcli", "radio", "wifi"], "enabled") == "enabled"
+    ssid = run_out(["sh", "-c", "nmcli -t -f ACTIVE,SSID dev wifi 2>/dev/null | awk -F: '$1==\"yes\"{print $2; exit}'"])
+    return enabled, ssid
+
+
+def get_bt_state() -> bool:
+    return "Powered: yes" in run_out(["bluetoothctl", "show"])
+
+
+def get_power_profile() -> str:
+    return run_out(["powerprofilesctl", "get"], "balanced")
+
+
+class SettingsStudio(Gtk.Application):
+    def __init__(self, initial_tab: str = "appearance"):
+        super().__init__(application_id="org.nothingarch.settings")
+        self.initial_tab = initial_tab
+        self.state = load_state()
+        self.css_provider = Gtk.CssProvider()
+        self.window = None
+        self.stack = None
+        self.nav_buttons = {}
+        self.active_tab = initial_tab
+        self.apply_timer = None
+        self.wall_grid = None
+
+    def apply_css(self) -> None:
+        css = build_gtk_css(self.state)
+        self.css_provider.load_from_string(css)
+
+    def schedule_apply(self, immediate: bool = False, fast_css: bool = False) -> None:
+        save_state(self.state)
+        self.apply_css()
+        if self.apply_timer is not None:
+            GLib.source_remove(self.apply_timer)
+            self.apply_timer = None
+        cmd = ["nothing-theme", "css" if fast_css else "apply"]
+        if immediate:
+            run_bg(cmd)
+        else:
+            def _fire():
+                self.apply_timer = None
+                run_bg(cmd)
+                return False
+            self.apply_timer = GLib.timeout_add(140, _fire)
+
+    def icon_var(self) -> str:
+        return "dark" if self.state.get("theme") == "light" else "light"
+
+    def do_activate(self):
+        if self.window is not None:
+            self.window.present()
+            return
+
+        self.apply_css()
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(),
+            self.css_provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_USER,
+        )
+
+        self.window = Gtk.ApplicationWindow(application=self)
+        self.window.set_title("Настройки NothingArch")
+        self.window.set_default_size(900, 555)
+        self.window.set_resizable(True)
+        self.window.add_css_class("hub-window")
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect("key-pressed", self.on_key_pressed)
+        self.window.add_controller(key_ctrl)
+
+        self.rebuild_ui()
+        self.window.present()
+
+    def on_key_pressed(self, _ctrl, keyval, _keycode, _state):
+        if keyval == Gdk.KEY_Escape:
+            self.window.close()
+            return True
+        return False
+
+    def rebuild_ui(self) -> None:
+        root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        root.set_hexpand(True)
+        root.set_vexpand(True)
+
+        sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        sidebar.add_css_class("hub-sidebar")
+        sidebar.set_size_request(238, -1)
+
+        brand = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        brand.set_margin_bottom(6)
+        brand.set_margin_start(6)
+        brand.set_margin_top(2)
+        dot = Gtk.Label(label="●")
+        dot.add_css_class("dot-accent")
+        brand_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        b_title = Gtk.Label(label="NothingArch")
+        b_title.add_css_class("w-title")
+        b_title.set_xalign(0)
+        b_sub = Gtk.Label(label="Настройки 3.5")
+        b_sub.add_css_class("w-sub")
+        b_sub.set_xalign(0)
+        brand_col.append(b_title)
+        brand_col.append(b_sub)
+        brand.append(dot)
+        brand.append(brand_col)
+        sidebar.append(brand)
+
+        tabs = [
+            ("appearance", "theme", "Внешний вид"),
+            ("animations", "motion", "Анимации"),
+            ("wallpapers", "wallpaper", "Обои"),
+            ("widgets", "layout", "Виджеты"),
+            ("device", "laptop", "Устройство и жесты"),
+            ("display", "sliders", "Дисплей и звук"),
+            ("network", "wifi", "Сеть и Bluetooth"),
+            ("tuning", "terminal", "Производительность"),
+            ("system", "settings", "Система"),
+        ]
+
+        self.nav_buttons = {}
+        iv = self.icon_var()
+        for key, icon_name, label in tabs:
+            btn = Gtk.Button()
+            btn.add_css_class("hub-nav-active" if key == self.active_tab else "hub-nav-btn")
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            row.append(make_svg(icon_name, iv, 17))
+            lbl = Gtk.Label(label=label)
+            lbl.set_xalign(0)
+            row.append(lbl)
+            btn.set_child(row)
+            btn.connect("clicked", lambda _b, k=key: self.select_tab(k))
+            sidebar.append(btn)
+            self.nav_buttons[key] = btn
+
+        spacer = Gtk.Box()
+        spacer.set_vexpand(True)
+        sidebar.append(spacer)
+
+        edit_btn = Gtk.Button()
+        edit_btn.add_css_class("cc-chip-on")
+        edit_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        edit_row.set_halign(Gtk.Align.CENTER)
+        edit_row.append(make_svg("layout", "light", 15))
+        edit_row.append(Gtk.Label(label="Переместить виджеты"))
+        edit_btn.set_child(edit_row)
+        edit_btn.connect("clicked", lambda _b: self.launch_edit_mode())
+        sidebar.append(edit_btn)
+
+        self.content_stack = Gtk.Stack()
+        self.content_stack.set_hexpand(True)
+        self.content_stack.set_vexpand(True)
+        self.content_stack.set_transition_type(Gtk.StackTransitionType.SLIDE_UP_DOWN)
+        self.content_stack.set_transition_duration(210)
+        self._page_seq = 0
+
+        root.append(sidebar)
+        root.append(self.content_stack)
+        self.window.set_child(root)
+        self._render_active_tab(animate=False)
+
+    def _build_page_for(self, key: str) -> Gtk.Widget:
+        builders = {
+            "appearance": self.build_appearance_page,
+            "animations": self.build_animations_page,
+            "wallpapers": self.build_wallpapers_page,
+            "widgets": self.build_widgets_page,
+            "device": self.build_device_page,
+            "display": self.build_display_page,
+            "network": self.build_network_page,
+            "tuning": self.build_tuning_page,
+            "system": self.build_system_page,
+        }
+        fn = builders.get(key, self.build_appearance_page)
+        return self.wrap_scroll(fn())
+
+    def _render_active_tab(self, animate: bool = True) -> None:
+        self._page_seq += 1
+        name = f"{self.active_tab}-{self._page_seq}"
+        prev = self.content_stack.get_visible_child()
+        page = self._build_page_for(self.active_tab)
+        self.content_stack.add_named(page, name)
+        if animate:
+            self.content_stack.set_transition_type(Gtk.StackTransitionType.SLIDE_UP_DOWN)
+        else:
+            self.content_stack.set_transition_type(Gtk.StackTransitionType.NONE)
+        self.content_stack.set_visible_child_name(name)
+        if prev is not None:
+            def _drop(old=prev):
+                if old.get_parent() is self.content_stack and self.content_stack.get_visible_child() is not old:
+                    self.content_stack.remove(old)
+                return False
+            GLib.timeout_add(260 if animate else 20, _drop)
+
+    def wrap_scroll(self, content: Gtk.Widget) -> Gtk.ScrolledWindow:
+        sc = Gtk.ScrolledWindow()
+        sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sc.set_hexpand(True)
+        sc.set_vexpand(True)
+        sc.set_child(content)
+        return sc
+
+    def select_tab(self, key: str) -> None:
+        self.active_tab = key
+        for k, btn in self.nav_buttons.items():
+            btn.remove_css_class("hub-nav-active")
+            btn.remove_css_class("hub-nav-btn")
+            btn.add_css_class("hub-nav-active" if k == key else "hub-nav-btn")
+        self._render_active_tab(animate=True)
+
+    def make_page(self, title: str, subtitle: str) -> Gtk.Box:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        box.set_margin_top(22)
+        box.set_margin_bottom(22)
+        box.set_margin_start(24)
+        box.set_margin_end(24)
+        t = Gtk.Label(label=title)
+        t.add_css_class("hub-page-title")
+        t.set_xalign(0)
+        s = Gtk.Label(label=subtitle)
+        s.add_css_class("w-sub")
+        s.set_xalign(0)
+        s.set_margin_bottom(4)
+        box.append(t)
+        box.append(s)
+        return box
+
+    def make_section(self, heading: str) -> Gtk.Box:
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        card.add_css_class("hub-section")
+        h = Gtk.Label(label=heading)
+        h.add_css_class("w-kicker")
+        h.set_xalign(0)
+        card.append(h)
+        return card
+
+    def make_slider_row(self, title: str, mn: float, mx: float, step: float, value: float, suffix: str, on_change) -> Gtk.Box:
+        wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        lbl = Gtk.Label(label=title)
+        lbl.add_css_class("w-row-text")
+        lbl.set_hexpand(True)
+        lbl.set_xalign(0)
+        val_lbl = Gtk.Label(label=f"{int(round(value))}{suffix}")
+        val_lbl.add_css_class("w-row-val")
+        top.append(lbl)
+        top.append(val_lbl)
+
+        scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, mn, mx, step)
+        scale.set_value(value)
+        scale.set_draw_value(False)
+
+        def _changed(sc):
+            v = sc.get_value()
+            val_lbl.set_text(f"{int(round(v))}{suffix}")
+            on_change(v)
+
+        scale.connect("value-changed", _changed)
+        wrap.append(top)
+        wrap.append(scale)
+        return wrap
+
+    def build_appearance_page(self) -> Gtk.Box:
+        page = self.make_page("Внешний вид", "Готовые образы, акценты, рамки окон, верхняя панель и док")
+
+        sec_presets = self.make_section("ГОТОВЫЕ ОБРАЗЫ")
+        pgrid = Gtk.Grid()
+        pgrid.set_column_spacing(8)
+        pgrid.set_row_spacing(8)
+        pgrid.set_column_homogeneous(True)
+        for idx, (pkey, pdata) in enumerate(STYLE_PRESETS.items()):
+            pb = Gtk.Button(label=pdata["label"])
+            pb.add_css_class("cc-chip")
+            pb.connect("clicked", lambda _b, k=pkey: self.apply_style_preset(k))
+            pgrid.attach(pb, idx % 2, idx // 2, 1, 1)
+        sec_presets.append(pgrid)
+        page.append(sec_presets)
+
+        sec_theme = self.make_section("ТЕМА И АКЦЕНТ")
+        theme_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for tid, tlabel in (("dark", "Тёмная"), ("light", "Светлая")):
+            b = Gtk.Button(label=tlabel)
+            b.add_css_class("cc-chip-on" if self.state.get("theme") == tid else "cc-chip")
+            b.set_hexpand(True)
+            b.connect("clicked", lambda _b, x=tid: self.set_theme(x))
+            theme_row.append(b)
+        sec_theme.append(theme_row)
+
+        acc_grid = Gtk.Grid()
+        acc_grid.set_column_spacing(8)
+        acc_grid.set_row_spacing(8)
+        acc_grid.set_column_homogeneous(True)
+        acc_grid.set_margin_top(6)
+        cur_acc = self.state.get("accent", "#d71921").lower()
+        for idx, (_key, (aname, ahex)) in enumerate(ACCENT_PRESETS.items()):
+            ab = Gtk.Button(label=aname)
+            ab.add_css_class("cc-chip-on" if ahex.lower() == cur_acc else "cc-chip")
+            ab.connect("clicked", lambda _b, h=ahex: self.set_accent(h))
+            acc_grid.attach(ab, idx % 3, idx // 3, 1, 1)
+        sec_theme.append(acc_grid)
+        page.append(sec_theme)
+
+        sec_glass = self.make_section("СТЕКЛО, РАМКИ И ОКНА")
+        bstyle_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        cur_bs = self.state.get("border_style", "gradient")
+        for bsid, bslbl in (("gradient", "Градиент"), ("accent", "Акцент"), ("minimal", "Тонкая"), ("none", "Без рамки")):
+            bsb = Gtk.Button(label=bslbl)
+            bsb.add_css_class("cc-chip-on" if cur_bs == bsid else "cc-chip")
+            bsb.set_hexpand(True)
+            bsb.connect("clicked", lambda _b, x=bsid: self.update_and_rebuild("border_style", x))
+            bstyle_row.append(bsb)
+        sec_glass.append(bstyle_row)
+
+        sec_glass.append(
+            self.make_slider_row(
+                "Толщина рамки окон", 0, 3, 1,
+                int(self.state.get("border_width", 1)), " px",
+                lambda v: self.update_state("border_width", int(round(v))),
+            )
+        )
+        sec_glass.append(
+            self.make_slider_row(
+                "Прозрачность активных окон", 80, 100, 1,
+                float(self.state.get("window_opacity", 0.98)) * 100.0, "%",
+                lambda v: self.update_state("window_opacity", round(v / 100.0, 2)),
+            )
+        )
+        sec_glass.append(
+            self.make_slider_row(
+                "Прозрачность панелей", 25, 90, 1,
+                float(self.state.get("glass_opacity", 0.56)) * 100.0, "%",
+                lambda v: self.update_state("glass_opacity", round(v / 100.0, 2)),
+            )
+        )
+        sec_glass.append(
+            self.make_slider_row(
+                "Сила размытия", 0, 16, 1,
+                int(self.state.get("blur_size", 10)), " px",
+                lambda v: self.update_state("blur_size", int(round(v))),
+            )
+        )
+        sec_glass.append(
+            self.make_slider_row(
+                "Проходы размытия", 1, 5, 1,
+                int(self.state.get("blur_passes", 4)), "x",
+                lambda v: self.update_state("blur_passes", int(round(v))),
+            )
+        )
+        sec_glass.append(
+            self.make_slider_row(
+                "Скругление углов", 8, 32, 1,
+                int(self.state.get("rounding", 22)), " px",
+                lambda v: self.update_state("rounding", int(round(v))),
+            )
+        )
+        sec_glass.append(
+            self.make_slider_row(
+                "Отступы между окнами", 0, 24, 1,
+                int(self.state.get("gaps_in", 6)), " px",
+                lambda v: self.update_gaps(int(round(v))),
+            )
+        )
+        page.append(sec_glass)
+
+        sec_top = self.make_section("ВЕРХНЯЯ ПАНЕЛЬ")
+        bar_grid = Gtk.Grid()
+        bar_grid.set_column_spacing(8)
+        bar_grid.set_row_spacing(8)
+        bar_grid.set_column_homogeneous(True)
+        for idx, (bid, blbl) in enumerate((
+            ("island", "Остров"),
+            ("split", "Раздельные пилюли"),
+            ("bar", "Сплошная панель"),
+            ("minimal", "Минимализм"),
+        )):
+            bb = Gtk.Button(label=blbl)
+            bb.add_css_class("cc-chip-on" if self.state.get("bar_style", "island") == bid else "cc-chip")
+            bb.connect("clicked", lambda _b, x=bid: self.update_and_rebuild("bar_style", x))
+            bar_grid.attach(bb, idx % 2, idx // 2, 1, 1)
+        sec_top.append(bar_grid)
+
+        bar_auto_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        bal = Gtk.Label(label="Автоскрытие верхней панели")
+        bal.add_css_class("w-row-text")
+        bal.set_hexpand(True)
+        bal.set_xalign(0)
+        basw = Gtk.Switch()
+        basw.set_valign(Gtk.Align.CENTER)
+        basw.set_active(bool(self.state.get("bar_autohide", False)))
+        basw.connect("state-set", lambda _s, active: self.toggle_bool("bar_autohide", active))
+        bar_auto_row.append(bal)
+        bar_auto_row.append(basw)
+        sec_top.append(bar_auto_row)
+        page.append(sec_top)
+
+        sec_dock = self.make_section("НИЖНЯЯ ПАНЕЛЬ (ДОК)")
+        dstyle_grid = Gtk.Grid()
+        dstyle_grid.set_column_spacing(8)
+        dstyle_grid.set_row_spacing(8)
+        dstyle_grid.set_column_homogeneous(True)
+        for idx, (did, dlbl) in enumerate((
+            ("glass_pill", "Пилюля macOS"),
+            ("windows_bar", "Панель задач"),
+            ("nothing_dots", "Круглые иконки"),
+            ("compact_rail", "Компактная"),
+        )):
+            db = Gtk.Button(label=dlbl)
+            db.add_css_class("cc-chip-on" if self.state.get("dock_style", "glass_pill") == did else "cc-chip")
+            db.connect("clicked", lambda _b, x=did: self.update_and_rebuild("dock_style", x))
+            dstyle_grid.attach(db, idx % 2, idx // 2, 1, 1)
+        sec_dock.append(dstyle_grid)
+
+        dsize_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        cur_dsz = self.state.get("dock_size", "standard")
+        for dsz_id, dsz_lbl in (("compact", "Размер: Компакт"), ("standard", "Стандарт"), ("large", "Крупный")):
+            dsb = Gtk.Button(label=dsz_lbl)
+            dsb.add_css_class("cc-chip-on" if cur_dsz == dsz_id else "cc-chip")
+            dsb.set_hexpand(True)
+            dsb.connect("clicked", lambda _b, x=dsz_id: self.update_and_rebuild("dock_size", x))
+            dsize_row.append(dsb)
+        sec_dock.append(dsize_row)
+
+        dock_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        dl = Gtk.Label(label="Показывать док")
+        dl.add_css_class("w-row-text")
+        dl.set_hexpand(True)
+        dl.set_xalign(0)
+        dsw = Gtk.Switch()
+        dsw.set_valign(Gtk.Align.CENTER)
+        dsw.set_active(bool(self.state.get("dock_visible", True)))
+        dsw.connect("state-set", lambda _s, active: self.toggle_bool("dock_visible", active))
+        dock_row.append(dl)
+        dock_row.append(dsw)
+        sec_dock.append(dock_row)
+
+        dock_auto_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        dal = Gtk.Label(label="Автоскрытие дока")
+        dal.add_css_class("w-row-text")
+        dal.set_hexpand(True)
+        dal.set_xalign(0)
+        dasw = Gtk.Switch()
+        dasw.set_valign(Gtk.Align.CENTER)
+        dasw.set_active(bool(self.state.get("dock_autohide", False)))
+        dasw.connect("state-set", lambda _s, active: self.toggle_bool("dock_autohide", active))
+        dock_auto_row.append(dal)
+        dock_auto_row.append(dasw)
+        sec_dock.append(dock_auto_row)
+
+        font_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for fid, flbl in (("Doto", "Шрифт Doto"), ("Inter", "Шрифт Inter"), ("JetBrainsMono Nerd Font", "JetBrains Mono")):
+            fb = Gtk.Button(label=flbl)
+            fb.add_css_class("cc-chip-on" if self.state.get("clock_font", "Doto") == fid else "cc-chip")
+            fb.set_hexpand(True)
+            fb.connect("clicked", lambda _b, x=fid: self.update_and_rebuild("clock_font", x))
+            font_row.append(fb)
+        sec_dock.append(font_row)
+        page.append(sec_dock)
+        return page
+
+    def build_animations_page(self) -> Gtk.Box:
+        page = self.make_page("Анимации и эффекты", "Плавность окон, переходов, скорость и режим для слабых ПК")
+
+        sec_main = self.make_section("ОСНОВНЫЕ НАСТРОЙКИ")
+        r_en = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        c_en = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        c_en.set_hexpand(True)
+        t_en = Gtk.Label(label="Анимации системы", xalign=0)
+        t_en.add_css_class("w-row-text")
+        s_en = Gtk.Label(label="Плавные переходы окон, рабочих столов и панелей Hyprland", xalign=0, wrap=True)
+        s_en.add_css_class("w-sub")
+        c_en.append(t_en)
+        c_en.append(s_en)
+        sw_en = Gtk.Switch()
+        sw_en.set_valign(Gtk.Align.CENTER)
+        sw_en.set_active(bool(self.state.get("animations_enabled", True)))
+        sw_en.connect("state-set", lambda _s, act: self.toggle_bool("animations_enabled", act))
+        r_en.append(c_en)
+        r_en.append(sw_en)
+        sec_main.append(r_en)
+
+        pgrid = Gtk.Grid()
+        pgrid.set_column_spacing(8)
+        pgrid.set_row_spacing(8)
+        pgrid.set_column_homogeneous(True)
+        cur_anim = self.state.get("animation_style", "mac_spring")
+        for idx, (aid, albl) in enumerate((
+            ("mac_spring", "Пружины macOS"),
+            ("snappy", "Быстрые"),
+            ("fluid", "Плавные"),
+            ("minimal", "Минимум"),
+        )):
+            ab = Gtk.Button(label=albl)
+            ab.add_css_class("cc-chip-on" if cur_anim == aid else "cc-chip")
+            ab.connect("clicked", lambda _b, x=aid: self.update_and_rebuild("animation_style", x))
+            pgrid.attach(ab, idx % 2, idx // 2, 1, 1)
+        sec_main.append(pgrid)
+
+        sec_main.append(
+            self.make_slider_row(
+                "Скорость анимаций (100% — стандарт)", 50, 200, 10,
+                float(self.state.get("animation_speed", 1.0)) * 100.0, "%",
+                lambda v: self.update_state("animation_speed", round(v / 100.0, 2)),
+            )
+        )
+        page.append(sec_main)
+
+        sec_styles = self.make_section("СТИЛЬ ПЕРЕХОДОВ")
+        wl = Gtk.Label(label="Открытие и закрытие окон", xalign=0)
+        wl.add_css_class("w-row-text")
+        sec_styles.append(wl)
+        wrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        cur_ws = self.state.get("window_anim_style", "popin")
+        for wid, wlbl in (("popin", "Масштаб (Pop-in)"), ("slide", "Сдвиг (Slide)"), ("fade", "Затухание (Fade)")):
+            wb = Gtk.Button(label=wlbl)
+            wb.add_css_class("cc-chip-on" if cur_ws == wid else "cc-chip")
+            wb.set_hexpand(True)
+            wb.connect("clicked", lambda _b, x=wid: self.update_and_rebuild("window_anim_style", x))
+            wrow.append(wb)
+        sec_styles.append(wrow)
+
+        dsl = Gtk.Label(label="Переключение рабочих столов", xalign=0)
+        dsl.add_css_class("w-row-text")
+        dsl.set_margin_top(4)
+        sec_styles.append(dsl)
+        dsrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        cur_ds = self.state.get("workspace_anim_style", "slide")
+        for did, dlbl in (("slide", "Горизонтально"), ("slidevert", "Вертикально"), ("fade", "Плавное затухание")):
+            db = Gtk.Button(label=dlbl)
+            db.add_css_class("cc-chip-on" if cur_ds == did else "cc-chip")
+            db.set_hexpand(True)
+            db.connect("clicked", lambda _b, x=did: self.update_and_rebuild("workspace_anim_style", x))
+            dsrow.append(db)
+        sec_styles.append(dsrow)
+        page.append(sec_styles)
+
+        sec_eff = self.make_section("ЭФФЕКТЫ И РЕЖИМ ДЛЯ СЛАБЫХ ПК")
+        for ekey, etitle, esub, edef in (
+            ("dock_magnify", "Волна увеличения в доке", "Плавное увеличение иконок при наведении курсора", True),
+            ("dim_inactive", "Затемнение неактивных окон", "Выделяет активное окно мягким затемнением фона", True),
+            ("low_end_mode", "Облегчённый режим (слабый ПК)", "Отключает размытие, тени и лишние фоновые службы для экономии ОЗУ и GPU", False),
+        ):
+            r = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            col.set_hexpand(True)
+            tl = Gtk.Label(label=etitle, xalign=0)
+            tl.add_css_class("w-row-text")
+            sl = Gtk.Label(label=esub, xalign=0, wrap=True)
+            sl.add_css_class("w-sub")
+            col.append(tl)
+            col.append(sl)
+            sw = Gtk.Switch()
+            sw.set_valign(Gtk.Align.CENTER)
+            sw.set_active(bool(self.state.get(ekey, edef)))
+            sw.connect("state-set", lambda _s, act, k=ekey: self.toggle_bool(k, act))
+            r.append(col)
+            r.append(sw)
+            sec_eff.append(r)
+        page.append(sec_eff)
+        return page
+
+    def build_wallpapers_page(self) -> Gtk.Box:
+        page = self.make_page("Обои", "12 встроенных коллекций (тёмная и светлая версии) и загрузка своего фото")
+
+        sec_custom = self.make_section("СВОЁ ИЗОБРАЖЕНИЕ НА РАБОЧИЙ СТОЛ")
+        crow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        cur_custom = str(self.state.get("custom_wallpaper", "")).strip()
+        cinfo = Gtk.Label(
+            label=f"Выбрано: {Path(cur_custom).name}" if cur_custom and Path(cur_custom).exists() else "Загрузите любую картинку или фотографию со своего диска",
+            xalign=0,
+            wrap=True,
+        )
+        cinfo.add_css_class("w-row-text")
+        cinfo.set_hexpand(True)
+        pick_btn = Gtk.Button(label="Выбрать своё фото...")
+        pick_btn.add_css_class("cc-chip-on")
+        pick_btn.connect("clicked", lambda _b: self.pick_custom_wallpaper())
+        crow.append(cinfo)
+        crow.append(pick_btn)
+        sec_custom.append(crow)
+        page.append(sec_custom)
+
+        grid = Gtk.Grid()
+        grid.set_column_spacing(14)
+        grid.set_row_spacing(14)
+        grid.set_column_homogeneous(True)
+
+        theme = self.state.get("theme", "dark")
+        cur_wall = self.state.get("wallpaper", "liquid")
+        for idx, (wid, wtitle, wsub) in enumerate(WALL_ITEMS):
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            card.add_css_class("hub-section")
+            img_path = WALL_DIR / f"nothing-{theme}-{wid}.png"
+            if img_path.exists():
+                try:
+                    pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(img_path), 280, 158, True)
+                    pic = Gtk.Picture.new_for_paintable(Gdk.Texture.new_for_pixbuf(pb))
+                except Exception:
+                    pic = Gtk.Picture.new_for_filename(str(img_path))
+                pic.set_size_request(260, 146)
+                pic.set_content_fit(Gtk.ContentFit.COVER)
+                card.append(pic)
+            foot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            info.set_hexpand(True)
+            tl = Gtk.Label(label=wtitle)
+            tl.add_css_class("w-row-text")
+            tl.set_xalign(0)
+            sl = Gtk.Label(label=wsub)
+            sl.add_css_class("w-sub")
+            sl.set_xalign(0)
+            info.append(tl)
+            info.append(sl)
+            btn = Gtk.Button(label="Выбрано" if wid == cur_wall else "Применить")
+            btn.add_css_class("cc-chip-on" if wid == cur_wall else "cc-chip")
+            btn.connect("clicked", lambda _b, x=wid: self.set_wallpaper(x))
+            foot.append(info)
+            foot.append(btn)
+            card.append(foot)
+            grid.attach(card, idx % 2, idx // 2, 1, 1)
+
+        page.append(grid)
+        return page
+
+    def build_widgets_page(self) -> Gtk.Box:
+        page = self.make_page("Рабочий стол и виджеты", "Прозрачность, стиль подложки, скругление, пресеты и свободное перемещение виджетов")
+
+        sec_style = self.make_section("ПРОЗРАЧНОСТЬ И СТИЛЬ ВИДЖЕТОВ")
+        surf_grid = Gtk.Grid()
+        surf_grid.set_column_spacing(8)
+        surf_grid.set_row_spacing(8)
+        surf_grid.set_column_homogeneous(True)
+        for idx, (sid, slbl) in enumerate((
+            ("glass", "Жидкое стекло"),
+            ("tinted", "Тёмная вуаль"),
+            ("dotmatrix", "Dot-Matrix"),
+            ("minimal", "Без подложки"),
+        )):
+            sb = Gtk.Button(label=slbl)
+            sb.add_css_class("cc-chip-on" if self.state.get("widget_surface", "glass") == sid else "cc-chip")
+            sb.connect("clicked", lambda _b, x=sid: self.update_and_rebuild("widget_surface", x))
+            surf_grid.attach(sb, idx % 2, idx // 2, 1, 1)
+        sec_style.append(surf_grid)
+
+        sec_style.append(
+            self.make_slider_row(
+                "Прозрачность фона виджетов", 0, 95, 1,
+                float(self.state.get("widget_opacity", 0.50)) * 100.0, "%",
+                lambda v: self.update_state("widget_opacity", round(v / 100.0, 2)),
+            )
+        )
+        sec_style.append(
+            self.make_slider_row(
+                "Яркость стеклянной рамки и блика", 0, 60, 1,
+                float(self.state.get("widget_border_opacity", 0.26)) * 100.0, "%",
+                lambda v: self.update_state("widget_border_opacity", round(v / 100.0, 2)),
+            )
+        )
+        sec_style.append(
+            self.make_slider_row(
+                "Скругление углов виджетов", 8, 34, 1,
+                int(self.state.get("widget_radius", 22)), " px",
+                lambda v: self.update_state("widget_radius", int(round(v))),
+            )
+        )
+        page.append(sec_style)
+
+        sec_layout = self.make_section("РАСПОЛОЖЕНИЕ И ПРЕСЕТЫ")
+        hint = Gtk.Label(label="Нажмите «Переместить виджеты» или Super + Shift + D, чтобы перетаскивать карточки мышкой с привязкой к сетке.")
+        hint.add_css_class("w-sub")
+        hint.set_wrap(True)
+        hint.set_xalign(0)
+        sec_layout.append(hint)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for pid, plbl in (("classic", "Классика"), ("minimal", "Минимализм"), ("studio", "Ноутбук Про")):
+            pb = Gtk.Button(label=plbl)
+            pb.add_css_class("cc-chip")
+            pb.set_hexpand(True)
+            pb.connect("clicked", lambda _b, x=pid: self.apply_layout_preset(x))
+            btn_row.append(pb)
+        move_btn = Gtk.Button(label="Переместить виджеты на экране")
+        move_btn.add_css_class("cc-chip-on")
+        move_btn.connect("clicked", lambda _b: self.launch_edit_mode())
+        btn_row.append(move_btn)
+        sec_layout.append(btn_row)
+        page.append(sec_layout)
+
+        sec_list = self.make_section("АКТИВНЫЕ ВИДЖЕТЫ И ЛИЧНАЯ ПРОЗРАЧНОСТЬ")
+        for wid, wname, wdesc in WIDGET_LABELS:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            col.set_hexpand(True)
+            nl = Gtk.Label(label=wname)
+            nl.add_css_class("w-row-text")
+            nl.set_xalign(0)
+            dl = Gtk.Label(label=wdesc)
+            dl.add_css_class("w-sub")
+            dl.set_xalign(0)
+            col.append(nl)
+            col.append(dl)
+
+            wcfg = self.state["widgets"].get(wid, {})
+            op_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 20, 100, 5)
+            op_scale.set_value(float(wcfg.get("opacity", 1.0)) * 100.0)
+            op_scale.set_draw_value(False)
+            op_scale.set_size_request(110, -1)
+            op_scale.connect("value-changed", lambda sc, k=wid: self.set_widget_opacity(k, round(sc.get_value() / 100.0, 2)))
+
+            sw = Gtk.Switch()
+            sw.set_valign(Gtk.Align.CENTER)
+            sw.set_active(bool(wcfg.get("enabled", True)))
+            sw.connect("state-set", lambda _s, act, k=wid: self.toggle_widget(k, act))
+            row.append(col)
+            row.append(op_scale)
+            row.append(sw)
+            sec_list.append(row)
+        page.append(sec_list)
+
+        sec_note = self.make_section("ТЕКСТ БЫСТРОЙ ЗАМЕТКИ")
+        entry = Gtk.Entry()
+        entry.set_text(str(self.state.get("note_text", "")).replace("\n", " | "))
+        save_note_btn = Gtk.Button(label="Сохранить текст заметки")
+        save_note_btn.add_css_class("cc-chip")
+        save_note_btn.connect("clicked", lambda _b: self.save_note_text(entry.get_text()))
+        sec_note.append(entry)
+        sec_note.append(save_note_btn)
+        page.append(sec_note)
+        return page
+
+    def build_device_page(self) -> Gtk.Box:
+        hw = load_hardware(self.state)
+        eff = hw.get("effective", "laptop")
+        det_lbl = "Ноутбук" if hw.get("detected") == "laptop" else "Настольный ПК"
+        eff_lbl = "Ноутбук" if eff == "laptop" else "Настольный ПК"
+        page = self.make_page(
+            "Устройство и жесты",
+            f"Автоопределение: {det_lbl} • Активный профиль: {eff_lbl}",
+        )
+
+        sec_mode = self.make_section("АВТООПРЕДЕЛЕНИЕ ФОРМ-ФАКТОРА (НОУТБУК / ПК)")
+        cur_mode = self.state.get("device_mode", "auto")
+        mrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for mid, mlbl in (("auto", f"Авто ({det_lbl})"), ("laptop", "Ноутбук"), ("desktop", "Настольный ПК")):
+            b = Gtk.Button(label=mlbl)
+            b.add_css_class("cc-chip-on" if cur_mode == mid else "cc-chip")
+            b.set_hexpand(True)
+            b.connect("clicked", lambda _b, x=mid: self.set_device_mode(x))
+            mrow.append(b)
+        sec_mode.append(mrow)
+        sigs = hw.get("signals") or []
+        if sigs:
+            sl = Gtk.Label(label="Датчики: " + " · ".join(sigs[:4]))
+            sl.add_css_class("w-sub")
+            sl.set_wrap(True)
+            sl.set_xalign(0)
+            sec_mode.append(sl)
+        page.append(sec_mode)
+
+        sec_drv = self.make_section("МАСТЕР ДРАЙВЕРОВ ОБОРУДОВАНИЯ")
+        drv_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        drv_lbl = Gtk.Label(label="Установка и отключение драйверов GPU, Wi-Fi, Bluetooth, принтеров и сканеров", xalign=0, wrap=True)
+        drv_lbl.add_css_class("w-row-text")
+        drv_lbl.set_hexpand(True)
+        drv_btn = Gtk.Button(label="Открыть мастер драйверов")
+        drv_btn.add_css_class("cc-chip-on")
+        drv_btn.connect("clicked", lambda _b: run_bg(["nothing-driver-wizard"]))
+        drv_row.append(drv_lbl)
+        drv_row.append(drv_btn)
+        sec_drv.append(drv_row)
+        page.append(sec_drv)
+
+        if eff == "laptop":
+            sec_gest = self.make_section("ЖЕСТЫ ТАЧПАДА КАК НА MACOS")
+            g_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            gl = Gtk.Label(label="Включить жесты 3 и 4 пальцами (1:1 пружинный отклик)")
+            gl.add_css_class("w-row-text")
+            gl.set_hexpand(True)
+            gl.set_xalign(0)
+            gsw = Gtk.Switch()
+            gsw.set_valign(Gtk.Align.CENTER)
+            gsw.set_active(bool(self.state.get("gestures_enabled", True)))
+            gsw.connect("state-set", lambda _s, act: self.toggle_bool("gestures_enabled", act))
+            g_row.append(gl)
+            g_row.append(gsw)
+            sec_gest.append(g_row)
+
+            i_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            il = Gtk.Label(label="Естественное направление свайпа (как на MacBook)")
+            il.add_css_class("w-row-text")
+            il.set_hexpand(True)
+            il.set_xalign(0)
+            isw = Gtk.Switch()
+            isw.set_valign(Gtk.Align.CENTER)
+            isw.set_active(bool(self.state.get("gesture_invert", True)))
+            isw.connect("state-set", lambda _s, act: self.toggle_bool("gesture_invert", act))
+            i_row.append(il)
+            i_row.append(isw)
+            sec_gest.append(i_row)
+
+            sec_gest.append(
+                self.make_slider_row(
+                    "Дистанция свайпа рабочих столов", 180, 480, 10,
+                    int(self.state.get("gesture_distance", 300)), " px",
+                    lambda v: self.update_state("gesture_distance", int(round(v))),
+                )
+            )
+
+            u3_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            for uid, ulbl in (("window_overview", "3▲ Обзор окон"), ("launchpad", "3▲ Launchpad"), ("control_center", "3▲ Центр упр.")):
+                b = Gtk.Button(label=ulbl)
+                b.add_css_class("cc-chip-on" if self.state.get("gesture_3up", "window_overview") == uid else "cc-chip")
+                b.set_hexpand(True)
+                b.connect("clicked", lambda _b, x=uid: self.update_and_rebuild("gesture_3up", x))
+                u3_row.append(b)
+            sec_gest.append(u3_row)
+
+            p4_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            for pid, plbl in (("launchpad", "4 »« Launchpad"), ("fullscreen", "4 »« Весь экран"), ("close", "4 »« Закрыть")):
+                b = Gtk.Button(label=plbl)
+                b.add_css_class("cc-chip-on" if self.state.get("gesture_4pinch", "launchpad") == pid else "cc-chip")
+                b.set_hexpand(True)
+                b.connect("clicked", lambda _b, x=pid: self.update_and_rebuild("gesture_4pinch", x))
+                p4_row.append(b)
+            sec_gest.append(p4_row)
+
+            for gline in (
+                "• 3 пальца ◀ ▶ — Плавное переключение рабочих столов (1:1)",
+                "• 3 пальца ▼ — Плавающее / плиточное окно (Exposé)",
+                "• 4 пальца ◀ ▶ — Перенос окна на соседний рабочий стол",
+                "• 4 пальца ▲ / ▼ — Центр управления / Уведомления",
+                "• 4 пальца разведение — На весь экран",
+            ):
+                lbl = Gtk.Label(label=gline)
+                lbl.add_css_class("w-sub")
+                lbl.set_xalign(0)
+                sec_gest.append(lbl)
+            page.append(sec_gest)
+
+            sec_prof = self.make_section("ПИТАНИЕ И КРЫШКА НОУТБУКА")
+            cur_prof = get_power_profile()
+            prow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            for pid, plbl in (("power-saver", "Эко"), ("balanced", "Баланс"), ("performance", "Турбо")):
+                b = Gtk.Button(label=plbl)
+                b.add_css_class("cc-chip-on" if cur_prof == pid else "cc-chip")
+                b.set_hexpand(True)
+                b.connect("clicked", lambda _b, x=pid: self.set_power_profile(x))
+                prow.append(b)
+            sec_prof.append(prow)
+
+            cur_lid = self.state.get("lid_action", "smart")
+            lrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            for lid, llbl in (("smart", "Умный (Clamshell)"), ("suspend", "Всегда сон"), ("ignore", "Не выключать")):
+                b = Gtk.Button(label=llbl)
+                b.add_css_class("cc-chip-on" if cur_lid == lid else "cc-chip")
+                b.set_hexpand(True)
+                b.connect("clicked", lambda _b, x=lid: self.update_and_rebuild("lid_action", x))
+                lrow.append(b)
+            sec_prof.append(lrow)
+            page.append(sec_prof)
+        else:
+            sec_pc = self.make_section("РЕЖИМ НАСТОЛЬНОГО ПК И МЫШИ")
+            cur_acc = self.state.get("mouse_accel", "flat")
+            acc_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            for aid, albl in (("flat", "Без ускорения (Flat)"), ("adaptive", "Адаптивное ускорение")):
+                b = Gtk.Button(label=albl)
+                b.add_css_class("cc-chip-on" if cur_acc == aid else "cc-chip")
+                b.set_hexpand(True)
+                b.connect("clicked", lambda _b, x=aid: self.update_and_rebuild("mouse_accel", x))
+                acc_row.append(b)
+            sec_pc.append(acc_row)
+
+            sec_pc.append(
+                self.make_slider_row(
+                    "Чувствительность мыши", -80, 80, 5,
+                    float(self.state.get("mouse_sensitivity", 0.0)) * 100.0, "%",
+                    lambda v: self.update_state("mouse_sensitivity", round(v / 100.0, 2)),
+                )
+            )
+            page.append(sec_pc)
+
+            sec_prof = self.make_section("ПРОИЗВОДИТЕЛЬНОСТЬ И АДАПТАЦИЯ ПК")
+            cur_prof = get_power_profile()
+            prow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            for pid, plbl in (("power-saver", "Тихий"), ("balanced", "Баланс"), ("performance", "Турбо (по умолчанию)")):
+                b = Gtk.Button(label=plbl)
+                b.add_css_class("cc-chip-on" if cur_prof == pid else "cc-chip")
+                b.set_hexpand(True)
+                b.connect("clicked", lambda _b, x=pid: self.set_power_profile(x))
+                prow.append(b)
+            sec_prof.append(prow)
+            for line in (
+                "• Верхняя панель Waybar: отображает CPU и температуру вместо батареи",
+                "• Центр управления: вертикальный слайдер Микрофона вместо яркости матрицы",
+                "• Простой (hypridle): без принудительного сна, блокировка через 15 мин",
+                "• Датчики крышки и демон батареи отключены для экономии ресурсов",
+            ):
+                l = Gtk.Label(label=line)
+                l.add_css_class("w-sub")
+                l.set_xalign(0)
+                sec_prof.append(l)
+            page.append(sec_prof)
+        return page
+
+    def build_display_page(self) -> Gtk.Box:
+        page = self.make_page("Дисплей и звук", "Масштабирование HiDPI, яркость экрана, громкость PipeWire и тихий режим")
+
+        sec_scale = self.make_section("МАСШТАБ ЭКРАНА (HIDPI)")
+        srow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for sc in ("1", "1.25", "1.5", "2"):
+            b = Gtk.Button(label=f"{int(float(sc) * 100)}%")
+            b.add_css_class("cc-chip")
+            b.set_hexpand(True)
+            b.connect("clicked", lambda _b, x=sc: run_bg(["nothing-display", "scale", x]))
+            srow.append(b)
+        sec_scale.append(srow)
+        page.append(sec_scale)
+
+        sec_av = self.make_section("ЯРКОСТЬ И ГРОМКОСТЬ")
+        sec_av.append(
+            self.make_slider_row(
+                "Громкость системы", 0, 100, 1, get_volume_pct(), "%",
+                lambda v: run_bg(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{int(round(v))}%"]),
+            )
+        )
+        sec_av.append(
+            self.make_slider_row(
+                "Яркость экрана", 10, 100, 1, get_brightness_pct(), "%",
+                lambda v: run_bg(["brightnessctl", "set", f"{int(round(v))}%"]),
+            )
+        )
+        snd_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        sl = Gtk.Label(label="Тактильные звуки интерфейса (по умолчанию выкл. для полной тишины)")
+        sl.add_css_class("w-row-text")
+        sl.set_hexpand(True)
+        sl.set_xalign(0)
+        ssw = Gtk.Switch()
+        ssw.set_valign(Gtk.Align.CENTER)
+        ssw.set_active(bool(self.state.get("sound_enabled", False)))
+        ssw.connect("state-set", lambda _s, act: self.toggle_bool("sound_enabled", act))
+        snd_row.append(sl)
+        snd_row.append(ssw)
+        sec_av.append(snd_row)
+        page.append(sec_av)
+        return page
+
+    def build_network_page(self) -> Gtk.Box:
+        page = self.make_page("Сеть и Bluetooth", "Быстрое управление беспроводными модулями и сетями")
+
+        sec_net = self.make_section("БЕСПРОВОДНЫЕ ПОДКЛЮЧЕНИЯ")
+        w_on, ssid = get_wifi_state()
+        w_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        wl = Gtk.Label(label=f"Wi-Fi ({ssid or ('Включён' if w_on else 'Выключен')})")
+        wl.add_css_class("w-row-text")
+        wl.set_hexpand(True)
+        wl.set_xalign(0)
+        wsw = Gtk.Switch()
+        wsw.set_valign(Gtk.Align.CENTER)
+        wsw.set_active(w_on)
+        wsw.connect("state-set", lambda _s, act: self.set_wifi(act))
+        w_row.append(wl)
+        w_row.append(wsw)
+        sec_net.append(w_row)
+
+        bt_on = get_bt_state()
+        b_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        bl = Gtk.Label(label=f"Bluetooth ({'Готов' if bt_on else 'Выключен'})")
+        bl.add_css_class("w-row-text")
+        bl.set_hexpand(True)
+        bl.set_xalign(0)
+        bsw = Gtk.Switch()
+        bsw.set_valign(Gtk.Align.CENTER)
+        bsw.set_active(bt_on)
+        bsw.connect("state-set", lambda _s, act: self.set_bt(act))
+        b_row.append(bl)
+        b_row.append(bsw)
+        sec_net.append(b_row)
+
+        tools_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        nm_btn = Gtk.Button(label="Менеджер сетей")
+        nm_btn.add_css_class("cc-chip")
+        nm_btn.set_hexpand(True)
+        nm_btn.connect("clicked", lambda _b: run_bg(["nm-connection-editor"]))
+        bt_btn = Gtk.Button(label="Устройства Bluetooth")
+        bt_btn.add_css_class("cc-chip")
+        bt_btn.set_hexpand(True)
+        bt_btn.connect("clicked", lambda _b: run_bg(["blueman-manager"]))
+        tools_row.append(nm_btn)
+        tools_row.append(bt_btn)
+        sec_net.append(tools_row)
+        page.append(sec_net)
+        return page
+
+    def build_tuning_page(self) -> Gtk.Box:
+        hw = load_hardware(self.state)
+        ram_gb = round(hw.get("ram_mb", 4096) / 1024.0, 1)
+        cores = hw.get("cpu_cores", 2)
+        page = self.make_page("Производительность и безопасность", f"ОЗУ: {ram_gb} ГБ · Ядер CPU: {cores} · Настройка ZRAM, планировщика, DNS и UFW")
+
+        sec_opt = self.make_section("ОПТИМИЗАЦИЯ ДЛЯ СЛАБЫХ ПК")
+        opt_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        ocol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        ocol.set_hexpand(True)
+        ot = Gtk.Label(label="Облегчённый режим интерфейса", xalign=0)
+        ot.add_css_class("w-row-text")
+        osub = Gtk.Label(label="Выключает размытие, тени и фоновые службы экосистемы для максимальной скорости", xalign=0, wrap=True)
+        osub.add_css_class("w-sub")
+        ocol.append(ot)
+        ocol.append(osub)
+        osw = Gtk.Switch()
+        osw.set_valign(Gtk.Align.CENTER)
+        osw.set_active(bool(self.state.get("low_end_mode", False)))
+        osw.connect("state-set", lambda _s, act: self.toggle_bool("low_end_mode", act))
+        opt_row.append(ocol)
+        opt_row.append(osw)
+        sec_opt.append(opt_row)
+
+        opt_btn = Gtk.Button(label="Оптимизировать систему и очистить память")
+        opt_btn.add_css_class("cc-chip-on")
+        opt_btn.connect("clicked", lambda _b: run_bg(["nothing-sys-tune", "optimize"]))
+        sec_opt.append(opt_btn)
+        page.append(sec_opt)
+
+        sec_perf = self.make_section("ПРОЦЕССОР И ПАМЯТЬ ZRAM")
+        grow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for gid, glbl in (("schedutil", "CPU: Умный"), ("performance", "CPU: Максимум"), ("powersave", "CPU: Эконом")):
+            b = Gtk.Button(label=glbl)
+            b.add_css_class("cc-chip")
+            b.set_hexpand(True)
+            b.connect("clicked", lambda _b, x=gid: run_bg(["nothing-sys-tune", "governor", x]))
+            grow.append(b)
+        sec_perf.append(grow)
+
+        srow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for sval, slbl in (("10", "Swappiness 10 (16+ ГБ)"), ("60", "Swappiness 60 (Баланс)"), ("100", "Swappiness 100 (ZRAM)")):
+            b = Gtk.Button(label=slbl)
+            b.add_css_class("cc-chip")
+            b.set_hexpand(True)
+            b.connect("clicked", lambda _b, x=sval: run_bg(["nothing-sys-tune", "swappiness", x]))
+            srow.append(b)
+        sec_perf.append(srow)
+        page.append(sec_perf)
+
+        sec_sec = self.make_section("БРАНДМАУЭР UFW И DNS")
+        fw_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        fw_on = Gtk.Button(label="Включить UFW")
+        fw_on.add_css_class("cc-chip-on")
+        fw_on.set_hexpand(True)
+        fw_on.connect("clicked", lambda _b: run_bg(["nothing-sys-tune", "firewall", "on"]))
+        fw_off = Gtk.Button(label="Выключить UFW")
+        fw_off.add_css_class("cc-chip")
+        fw_off.connect("clicked", lambda _b: run_bg(["nothing-sys-tune", "firewall", "off"]))
+        fw_row.append(fw_on)
+        fw_row.append(fw_off)
+        sec_sec.append(fw_row)
+
+        drow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for did, dlbl in (("auto", "Авто DHCP"), ("cloudflare", "Cloudflare"), ("quad9", "Quad9"), ("adguard", "AdGuard")):
+            b = Gtk.Button(label=dlbl)
+            b.add_css_class("cc-chip")
+            b.set_hexpand(True)
+            b.connect("clicked", lambda _b, x=did: run_bg(["nothing-sys-tune", "dns", x]))
+            drow.append(b)
+        sec_sec.append(drow)
+        page.append(sec_sec)
+
+        sec_maint = self.make_section("ОБСЛУЖИВАНИЕ И СНИМКИ")
+        m1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        snap_btn = Gtk.Button(label="Снимок системы (Timeshift)")
+        snap_btn.add_css_class("cc-chip")
+        snap_btn.set_hexpand(True)
+        snap_btn.connect("clicked", lambda _b: run_bg(["nothing-sys-tune", "snapshot"]))
+        upd_btn = Gtk.Button(label="Обновить систему (pacman -Syu)")
+        upd_btn.add_css_class("cc-chip")
+        upd_btn.set_hexpand(True)
+        upd_btn.connect("clicked", lambda _b: run_bg(["nothing-sys-tune", "maintain"]))
+        m1.append(snap_btn)
+        m1.append(upd_btn)
+        sec_maint.append(m1)
+
+        m2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        cln_btn = Gtk.Button(label="Очистить кэш и пакеты")
+        cln_btn.add_css_class("cc-chip")
+        cln_btn.set_hexpand(True)
+        cln_btn.connect("clicked", lambda _b: run_bg(["nothing-sys-tune", "clean"]))
+        cfg_btn = Gtk.Button(label="Открыть hyprland.lua")
+        cfg_btn.add_css_class("cc-chip")
+        cfg_btn.set_hexpand(True)
+        cfg_btn.connect("clicked", lambda _b: run_bg(["nothing-terminal", "-e", "nvim", str(Path.home() / ".config/hypr/hyprland.lua")]))
+        m2.append(cln_btn)
+        m2.append(cfg_btn)
+        sec_maint.append(m2)
+        page.append(sec_maint)
+        return page
+
+    def build_system_page(self) -> Gtk.Box:
+        page = self.make_page("Система", "Язык, раскладка, резервное копирование профиля и горячие клавиши")
+
+        sec_lang = self.make_section("ЯЗЫК И РАСКЛАДКА")
+        lrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for lid, llbl in (("ru", "Русский"), ("en", "English")):
+            b = Gtk.Button(label=llbl)
+            b.add_css_class("cc-chip-on" if self.state.get("language", "ru") == lid else "cc-chip")
+            b.set_hexpand(True)
+            b.connect("clicked", lambda _b, x=lid: self.update_and_rebuild("language", x))
+            lrow.append(b)
+        sec_lang.append(lrow)
+
+        krow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for kid, klbl in (
+            ("grp:alt_shift_toggle", "Alt + Shift"),
+            ("grp:win_space_toggle", "Super + Space"),
+            ("grp:caps_toggle", "CapsLock"),
+        ):
+            b = Gtk.Button(label=klbl)
+            b.add_css_class("cc-chip-on" if self.state.get("kb_toggle", "grp:alt_shift_toggle") == kid else "cc-chip")
+            b.set_hexpand(True)
+            b.connect("clicked", lambda _b, x=kid: self.update_and_rebuild("kb_toggle", x))
+            krow.append(b)
+        sec_lang.append(krow)
+        page.append(sec_lang)
+
+        sec_prof = self.make_section("ПРОФИЛЬ ОФОРМЛЕНИЯ (ЭКСПОРТ И ИМПОРТ)")
+        prow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        exp_btn = Gtk.Button(label="Сохранить профиль в JSON")
+        exp_btn.add_css_class("cc-chip-on")
+        exp_btn.set_hexpand(True)
+        exp_btn.connect("clicked", lambda _b: self.export_profile())
+        imp_btn = Gtk.Button(label="Загрузить профиль из JSON")
+        imp_btn.add_css_class("cc-chip")
+        imp_btn.set_hexpand(True)
+        imp_btn.connect("clicked", lambda _b: self.import_profile())
+        prow.append(exp_btn)
+        prow.append(imp_btn)
+        sec_prof.append(prow)
+        page.append(sec_prof)
+
+        sec_ai = self.make_section("ВСТРОЕННЫЙ ИИ-АГЕНТ")
+        for akey, atitle, asub in (
+            ("agent_enabled", "Включить агента ОС", "Запускается только по запросу, не нагружает систему в простое"),
+            ("agent_silent_mode", "Скрытый режим", "Убирает кнопки ИИ из панелей — вызов по Super + I"),
+            ("agent_show_bar_pill", "Кнопка в верхней панели", "Быстрый вызов из верхнего бара"),
+            ("agent_show_dock_icon", "Значок в доке", "Иконка агента на нижней панели"),
+            ("agent_auto_unload", "Автовыгрузка модели", "Освобождает ОЗУ через 5 минут простоя"),
+        ):
+            r = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            col.set_hexpand(True)
+            tl = Gtk.Label(label=atitle, xalign=0)
+            tl.add_css_class("w-row-text")
+            sl = Gtk.Label(label=asub, xalign=0, wrap=True)
+            sl.add_css_class("w-sub")
+            col.append(tl)
+            col.append(sl)
+            sw = Gtk.Switch()
+            sw.set_valign(Gtk.Align.CENTER)
+            sw.set_active(bool(self.state.get(akey, akey in {"agent_enabled", "agent_silent_mode", "agent_auto_unload"})))
+            sw.connect("state-set", lambda _s, act, k=akey: self.toggle_bool(k, act))
+            r.append(col)
+            r.append(sw)
+            sec_ai.append(r)
+        page.append(sec_ai)
+
+        sec_diag = self.make_section("ДИАГНОСТИКА И УСТАНОВКА")
+        arow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        doc_btn = Gtk.Button(label="Проверка системы (nothing-doctor)")
+        doc_btn.add_css_class("cc-chip")
+        doc_btn.set_hexpand(True)
+        doc_btn.connect("clicked", lambda _b: run_bg(["nothing-terminal", "-e", "sh", "-c", "nothing-doctor; read -p 'Нажмите Enter...' _"]))
+        inst_btn = Gtk.Button(label="Установить на диск")
+        inst_btn.add_css_class("cc-chip")
+        inst_btn.set_hexpand(True)
+        inst_btn.connect("clicked", lambda _b: run_bg(["nothing-terminal", "--class", "nothingarch-installer", "-e", "sudo", "nothingarch-install"]))
+        arow.append(doc_btn)
+        arow.append(inst_btn)
+        sec_diag.append(arow)
+        page.append(sec_diag)
+
+        sec_keys = self.make_section("ГОРЯЧИЕ КЛАВИШИ")
+        for kcombo, kdesc in SHORTCUTS:
+            r = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            kl = Gtk.Label(label=kcombo)
+            kl.add_css_class("w-row-val")
+            kl.set_size_request(175, -1)
+            kl.set_xalign(0)
+            dl = Gtk.Label(label=kdesc)
+            dl.add_css_class("w-row-text")
+            dl.set_xalign(0)
+            r.append(kl)
+            r.append(dl)
+            sec_keys.append(r)
+        page.append(sec_keys)
+        return page
+
+    def set_theme(self, theme: str) -> None:
+        self.state["theme"] = theme
+        self.schedule_apply(immediate=True)
+        self.rebuild_ui()
+
+    def set_accent(self, accent: str) -> None:
+        self.state["accent"] = accent
+        self.schedule_apply(immediate=True)
+        self.rebuild_ui()
+
+    def set_wallpaper(self, wall: str) -> None:
+        self.state["wallpaper"] = wall
+        self.schedule_apply(immediate=True)
+        self.rebuild_ui()
+
+    def apply_style_preset(self, preset_key: str) -> None:
+        preset = STYLE_PRESETS.get(preset_key)
+        if not preset:
+            return
+        for k, v in preset.items():
+            if k != "label":
+                self.state[k] = v
+        self.schedule_apply(immediate=True)
+        self.rebuild_ui()
+
+    def export_profile(self) -> None:
+        dest = Path.home() / "nothingarch-profile.json"
+        dest.write_text(json.dumps(self.state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        run_bg(["notify-send", "Профиль сохранён", str(dest)])
+
+    def import_profile(self) -> None:
+        dialog = Gtk.FileDialog()
+        dialog.set_title("Выберите файл профиля JSON")
+        flt = Gtk.FileFilter()
+        flt.set_name("Профиль NothingArch (*.json)")
+        flt.add_pattern("*.json")
+        store = Gio.ListStore.new(Gtk.FileFilter)
+        store.append(flt)
+        dialog.set_filters(store)
+
+        def _done(dlg, res):
+            try:
+                gfile = dlg.open_finish(res)
+                if gfile:
+                    data = json.loads(Path(gfile.get_path()).read_text(encoding="utf-8"))
+                    if isinstance(data, dict):
+                        self.state.update(data)
+                        self.schedule_apply(immediate=True)
+                        self.rebuild_ui()
+                        run_bg(["notify-send", "Профиль загружен", Path(gfile.get_path()).name])
+            except Exception:
+                pass
+
+        dialog.open(self.window, None, _done)
+
+    def pick_custom_wallpaper(self) -> None:
+        dialog = Gtk.FileDialog()
+        dialog.set_title("Выберите изображение для обоев")
+        flt = Gtk.FileFilter()
+        flt.set_name("Изображения (PNG, JPG, WebP)")
+        for pat in ("*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp"):
+            flt.add_pattern(pat)
+        store = Gio.ListStore.new(Gtk.FileFilter)
+        store.append(flt)
+        dialog.set_filters(store)
+
+        def _done(dlg, res):
+            try:
+                gfile = dlg.open_finish(res)
+                if gfile:
+                    src = Path(gfile.get_path())
+                    dest_dir = Path.home() / ".config" / "nothingarch" / "wallpapers"
+                    dest_dir.mkdir(parents=True, exist_ok=True)
+                    dest = dest_dir / f"custom{src.suffix.lower()}"
+                    dest.write_bytes(src.read_bytes())
+                    self.state["custom_wallpaper"] = str(dest)
+                    self.state["wallpaper"] = "custom"
+                    self.schedule_apply(immediate=True)
+                    self.rebuild_ui()
+            except Exception:
+                pass
+
+        dialog.open(self.window, None, _done)
+
+    def update_state(self, key: str, value) -> None:
+        self.state[key] = value
+        self.schedule_apply(immediate=False, fast_css=True)
+
+    def update_gaps(self, gaps_in: int) -> None:
+        self.state["gaps_in"] = gaps_in
+        self.state["gaps_out"] = max(0, gaps_in * 2)
+        self.schedule_apply(immediate=False, fast_css=True)
+
+    def update_and_rebuild(self, key: str, value) -> None:
+        self.state[key] = value
+        self.schedule_apply(immediate=True)
+        self._render_active_tab(animate=False)
+
+    def toggle_bool(self, key: str, active: bool) -> bool:
+        self.state[key] = bool(active)
+        self.schedule_apply(immediate=True)
+        return False
+
+    def toggle_widget(self, wid: str, active: bool) -> bool:
+        self.state["widgets"].setdefault(wid, {"enabled": True, "x": 24, "y": 64})
+        self.state["widgets"][wid]["enabled"] = bool(active)
+        self.schedule_apply(immediate=True)
+        return False
+
+    def set_widget_opacity(self, wid: str, opacity: float) -> None:
+        self.state["widgets"].setdefault(wid, {"enabled": True, "x": 24, "y": 64})
+        self.state["widgets"][wid]["opacity"] = max(0.15, min(1.0, opacity))
+        self.schedule_apply(immediate=False)
+
+    def apply_layout_preset(self, preset_key: str) -> None:
+        preset = LAYOUT_PRESETS.get(preset_key)
+        if preset:
+            self.state["widgets"] = copy.deepcopy(preset)
+            self.schedule_apply(immediate=True)
+            self.rebuild_ui()
+
+    def save_note_text(self, text: str) -> None:
+        self.state["note_text"] = text.replace(" | ", "\n")
+        self.schedule_apply(immediate=True)
+
+    def set_device_mode(self, mode: str) -> None:
+        self.state["device_mode"] = mode
+        save_state(self.state)
+        run_bg(["nothing-hw-detect", "set", mode])
+        GLib.timeout_add(350, lambda: (self.rebuild_ui(), False)[1])
+
+    def set_power_profile(self, prof: str) -> None:
+        run_bg(["nothing-power-profile", prof])
+        GLib.timeout_add(300, lambda: (self.rebuild_ui(), False)[1])
+
+    def set_wifi(self, active: bool) -> bool:
+        run_bg(["nmcli", "radio", "wifi", "on" if active else "off"])
+        return False
+
+    def set_bt(self, active: bool) -> bool:
+        run_bg(["bluetoothctl", "power", "on" if active else "off"])
+        return False
+
+    def launch_edit_mode(self) -> None:
+        run_bg(["nothing-widgets", "--edit"])
+        if self.window is not None:
+            self.window.close()
+
+
+def main() -> None:
+    tab = "appearance"
+    if len(sys.argv) > 1 and sys.argv[1].startswith("--tab="):
+        tab = sys.argv[1].split("=", 1)[1]
+    app = SettingsStudio(initial_tab=tab)
+    app.run([])
+
+
+if __name__ == "__main__":
+    main()

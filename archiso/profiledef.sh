@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+iso_name="nothingarch"
+iso_label="NOTHINGARCH_35"
+iso_publisher="NothingArch Project"
+iso_application="NothingArch 3.5 Liquid Glass OS"
+iso_version="$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y.%m.%d)"
+install_dir="arch"
+buildmodes=('iso')
+bootmodes=(
+    'bios.syslinux'
+    'uefi.grub'
+)
+arch="x86_64"
+pacman_conf="pacman.conf"
+airootfs_image_type="squashfs"
+airootfs_image_tool_options=('-comp' 'zstd' '-Xcompression-level' '15' '-b' '1M')
+bootstrap_tarball_compression=('zstd' '-c' '-T0' '--auto-threads=logical' '--long' '-19')
+file_permissions=(
+    ["/etc/shadow"]="0:0:400"
+    ["/etc/gshadow"]="0:0:400"
+    ["/etc/sudoers.d/10-wheel"]="0:0:440"
+    ["/usr/local/bin/nothing-theme"]="0:0:755"
+    ["/usr/local/bin/nothing-terminal"]="0:0:755"
+    ["/usr/local/bin/nothing-files"]="0:0:755"
+    ["/usr/local/bin/nothing-clean-menu"]="0:0:755"
+    ["/usr/local/bin/nothing-session-daemons"]="0:0:755"
+    ["/usr/local/bin/nothing-sound"]="0:0:755"
+    ["/usr/local/bin/nothing-screenshot"]="0:0:755"
+    ["/usr/local/bin/nothing-powermenu"]="0:0:755"
+    ["/usr/local/bin/nothing-live-check"]="0:0:755"
+    ["/usr/local/bin/nothing-widgets"]="0:0:755"
+    ["/usr/local/bin/nothing-control-center"]="0:0:755"
+    ["/usr/local/bin/nothing-settings"]="0:0:755"
+    ["/usr/local/bin/nothing-store"]="0:0:755"
+    ["/usr/local/bin/nothing-ecosystem"]="0:0:755"
+    ["/usr/local/bin/nothing-ear-ctl"]="0:0:755"
+    ["/usr/local/bin/nothing-mesh-daemon"]="0:0:755"
+    ["/usr/local/bin/nothing-proximity-daemon"]="0:0:755"
+    ["/usr/local/bin/nothing-phone-mirror"]="0:0:755"
+    ["/usr/local/bin/nothing-lan-share"]="0:0:755"
+    ["/usr/local/bin/nothing-sys-tune"]="0:0:755"
+    ["/usr/local/bin/nothing-widget-sdk"]="0:0:755"
+    ["/usr/local/bin/nothing-vpn"]="0:0:755"
+    ["/usr/local/bin/nothing-ai"]="0:0:755"
+    ["/usr/local/bin/nothing-agentd"]="0:0:755"
+    ["/usr/local/bin/nothing-driver-wizard"]="0:0:755"
+    ["/usr/local/bin/nothing-vm"]="0:0:755"
+    ["/usr/local/bin/nothing-doctor"]="0:0:755"
+    ["/usr/local/bin/nothing-hw-detect"]="0:0:755"
+    ["/usr/local/bin/nothing-power-profile"]="0:0:755"
+    ["/usr/local/bin/nothing-display"]="0:0:755"
+    ["/usr/local/bin/nothing-lid"]="0:0:755"
+    ["/usr/local/bin/nothing-battery-watch"]="0:0:755"
+    ["/usr/local/bin/nothingarch-install"]="0:0:755"
+    ["/usr/local/bin/nothingarch-live-setup"]="0:0:755"
+)

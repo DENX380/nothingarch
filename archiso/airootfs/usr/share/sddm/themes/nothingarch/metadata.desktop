@@ -1,0 +1,11 @@
+[SddmGreeterTheme]
+Name=NothingArch
+Description=Nothing OS inspired dot-matrix monochrome login theme for SDDM
+Author=NothingArch
+Copyright=MIT
+License=MIT
+Type=sddm-theme
+Version=3.0
+MainScript=Main.qml
+ConfigFile=theme.conf
+QtVersion=6

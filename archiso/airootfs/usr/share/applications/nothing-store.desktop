@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Магазин NothingArch
+Name[en]=NothingArch Store
+Comment=Установка приложений и привычных аналогов программ Windows в один клик
+Exec=nothing-store
+Icon=/usr/share/icons/nothingarch/nothingarch-logo.svg
+Terminal=false
+Categories=System;PackageManager;
+Keywords=store;apps;windows;install;магазин;программы;установка;
+StartupWMClass=org.nothingarch.store

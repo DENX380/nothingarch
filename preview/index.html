@@ -1,0 +1,4419 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NothingArch 3.5 — Liquid Glass OS</title>
+<style>
+@font-face {
+    font-family: 'Doto';
+    src: url('assets/Doto-Variable.ttf') format('truetype');
+    font-weight: 100 900;
+    font-style: normal;
+}
+
+:root {
+    --accent: #d71921;
+    --accent-rgb: 215, 25, 33;
+    --glass-opacity: 0.48;
+    --blur-px: 26px;
+    --radius: 22px;
+    --gaps: 12px;
+    --clock-font: 'Doto', monospace;
+    --fg: #ffffff;
+    --dim: rgba(226, 231, 244, 0.72);
+    --glass-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.17) 0%, rgba(255, 255, 255, 0.05) 42%, rgba(12, 14, 22, var(--glass-opacity)) 100%);
+    --glass-panel: linear-gradient(150deg, rgba(255, 255, 255, 0.12) 0%, rgba(18, 21, 30, calc(var(--glass-opacity) + 0.08)) 48%, rgba(10, 12, 19, calc(var(--glass-opacity) + 0.16)) 100%);
+    --glass-sidebar: rgba(16, 19, 28, calc(var(--glass-opacity) + 0.12));
+    --glass-card: rgba(255, 255, 255, 0.08);
+    --glass-card-hi: rgba(255, 255, 255, 0.16);
+    --border-rim: rgba(255, 255, 255, 0.28);
+    --border-soft: rgba(255, 255, 255, 0.14);
+    --top-specular: inset 0 1px 0 rgba(255, 255, 255, 0.38), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+    --shadow: 0 22px 54px rgba(0, 0, 0, 0.46), 0 4px 16px rgba(0, 0, 0, 0.24);
+    --pill-bg: #ffffff;
+    --pill-fg: #0b0d12;
+    --well-bg: #0c0e14;
+    --scrim: rgba(6, 8, 13, 0.36);
+}
+
+body.light {
+    --fg: #0e1118;
+    --dim: rgba(22, 28, 42, 0.68);
+    --glass-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.80) 0%, rgba(246, 248, 254, calc(var(--glass-opacity) + 0.06)) 55%, rgba(235, 240, 250, var(--glass-opacity)) 100%);
+    --glass-panel: rgba(248, 250, 255, calc(var(--glass-opacity) + 0.26));
+    --glass-sidebar: rgba(240, 243, 252, calc(var(--glass-opacity) + 0.30));
+    --glass-card: rgba(14, 18, 28, 0.06);
+    --glass-card-hi: rgba(14, 18, 28, 0.12);
+    --border-rim: rgba(255, 255, 255, 0.90);
+    --border-soft: rgba(16, 22, 36, 0.12);
+    --top-specular: inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(16, 22, 36, 0.06);
+    --shadow: 0 20px 46px rgba(24, 34, 62, 0.16), 0 4px 14px rgba(24, 34, 62, 0.08);
+    --pill-bg: #10131a;
+    --pill-fg: #ffffff;
+    --well-bg: #ffffff;
+    --scrim: rgba(226, 232, 244, 0.66);
+}
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+}
+
+html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    font-family: 'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+    color: var(--fg);
+    background: #06070a;
+    -webkit-font-smoothing: antialiased;
+}
+
+.desktop {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+    background-size: cover;
+    background-position: center;
+    transition: background-image 0.35s ease;
+    overflow: hidden;
+}
+
+.desktop.edit-mode::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(rgba(255, 255, 255, 0.22) 1px, transparent 1px);
+    background-size: 16px 16px;
+    pointer-events: none;
+    z-index: 2;
+}
+
+body.light .desktop.edit-mode::before {
+    background-image: radial-gradient(rgba(16, 22, 36, 0.20) 1px, transparent 1px);
+}
+
+.glass-surface {
+    background: var(--glass-bg);
+    backdrop-filter: blur(var(--blur-px)) saturate(185%) brightness(1.05);
+    -webkit-backdrop-filter: blur(var(--blur-px)) saturate(185%) brightness(1.05);
+    border: 1px solid var(--border-rim);
+    box-shadow: var(--top-specular), var(--shadow);
+}
+
+.topbar-wrap {
+    position: fixed;
+    top: 12px;
+    left: 0;
+    right: 0;
+    display: flex;
+    justify-content: center;
+    z-index: 40;
+    pointer-events: none;
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), top 0.22s ease;
+}
+
+.topbar-wrap.bar-edge {
+    top: 0;
+}
+
+.topbar-wrap.autohide {
+    transform: translateY(-48px);
+    padding-bottom: 18px;
+    pointer-events: auto;
+}
+
+.topbar-wrap.autohide:hover {
+    transform: translateY(0);
+}
+
+.topbar-wrap.autohide::after {
+    content: '';
+    position: absolute;
+    bottom: 6px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 72px;
+    height: 3px;
+    border-radius: 999px;
+    background: rgba(var(--accent-rgb), 0.72);
+    opacity: 0.9;
+    transition: opacity 0.2s;
+}
+
+.topbar-wrap.autohide:hover::after {
+    opacity: 0;
+}
+
+.topbar {
+    pointer-events: auto;
+    height: 38px;
+    padding: 0 14px;
+    border-radius: 999px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    transition: all 0.25s ease;
+}
+
+.tb-seg {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 36px;
+}
+
+.tb-agent-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(var(--accent-rgb), 0.16);
+    border: 1px solid rgba(var(--accent-rgb), 0.42);
+    color: var(--fg);
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.4px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.tb-agent-pill span {
+    color: var(--accent);
+}
+
+.topbar.style-split {
+    width: calc(100vw - 28px);
+    justify-content: space-between;
+    background: transparent !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    padding: 0;
+}
+
+.topbar.style-split .tb-seg {
+    background: var(--glass-bg);
+    backdrop-filter: blur(var(--blur-px)) saturate(185%) brightness(1.05);
+    -webkit-backdrop-filter: blur(var(--blur-px)) saturate(185%) brightness(1.05);
+    border: 1px solid var(--border-rim);
+    box-shadow: var(--top-specular), var(--shadow);
+    border-radius: 999px;
+    padding: 0 14px;
+}
+
+.topbar.style-split .tb-sep {
+    display: none;
+}
+
+.topbar.style-bar {
+    width: 100vw;
+    height: 36px;
+    justify-content: space-between;
+    border-radius: 0;
+    border-left: none;
+    border-right: none;
+    border-top: none;
+    padding: 0 18px;
+}
+
+.topbar.style-bar .tb-sep {
+    display: none;
+}
+
+.topbar.style-minimal {
+    width: calc(100vw - 36px);
+    justify-content: space-between;
+    background: transparent !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    padding: 0 6px;
+}
+
+.topbar.style-minimal .tb-clock {
+    font-family: 'Doto', monospace;
+    font-size: 17px;
+    font-weight: 900;
+    letter-spacing: 2px;
+}
+
+.topbar.style-minimal .tb-sep {
+    display: none;
+}
+
+.ws-group {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.ws-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--dim);
+    opacity: 0.55;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.ws-dot.active {
+    width: 22px;
+    background: var(--fg);
+    opacity: 1;
+}
+
+.tb-sep {
+    width: 1px;
+    height: 14px;
+    background: var(--border-soft);
+}
+
+.tb-clock {
+    font-family: 'JetBrains Mono', 'Cascadia Code', monospace;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 1.2px;
+    cursor: pointer;
+    padding: 4px 10px;
+    border-radius: 999px;
+    transition: background 0.15s;
+}
+
+.tb-clock:hover {
+    background: var(--glass-card-hi);
+}
+
+.tb-stat {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 4px 6px;
+    border-radius: 999px;
+    transition: background 0.15s;
+}
+
+.tb-stat:hover {
+    background: var(--glass-card-hi);
+}
+
+.tb-stat img {
+    width: 14px;
+    height: 14px;
+    display: block;
+}
+
+.edit-banner {
+    position: fixed;
+    bottom: 84px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 45;
+    display: none;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 16px;
+    border-radius: 999px;
+    border: 1.5px solid var(--accent);
+    box-shadow: 0 0 0 4px rgba(var(--accent-rgb), 0.18), var(--shadow);
+    white-space: nowrap;
+}
+
+.desktop.edit-mode .edit-banner {
+    display: flex;
+}
+
+.edit-banner-label {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    margin-right: 6px;
+}
+
+.chip {
+    background: var(--glass-card);
+    color: var(--fg);
+    border: 1px solid var(--border-soft);
+    border-radius: 999px;
+    padding: 6px 13px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.16s ease;
+    font-family: inherit;
+}
+
+.chip:hover {
+    background: var(--glass-card-hi);
+    border-color: var(--accent);
+}
+
+.chip.active {
+    background: var(--accent);
+    color: #ffffff;
+    border-color: var(--accent);
+}
+
+.widget-canvas {
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+}
+
+.widget {
+    position: absolute;
+    border-radius: var(--w-radius, var(--radius));
+    transition: box-shadow 0.2s ease, border-color 0.2s ease, transform 0.18s ease, opacity 0.18s ease;
+}
+
+.widget.glass-surface {
+    background: linear-gradient(155deg, rgba(255, 255, 255, calc(var(--w-opacity, 0.48) * 0.28)), rgba(14, 16, 22, var(--w-opacity, 0.48)));
+    backdrop-filter: blur(var(--w-blur, 24px)) saturate(185%) brightness(1.05);
+    -webkit-backdrop-filter: blur(var(--w-blur, 24px)) saturate(185%) brightness(1.05);
+    border-color: rgba(255, 255, 255, var(--w-border-op, 0.26));
+}
+
+body.light .widget.glass-surface {
+    background: linear-gradient(155deg, rgba(255, 255, 255, calc(var(--w-opacity, 0.48) + 0.18)), rgba(238, 241, 248, var(--w-opacity, 0.48)));
+    border-color: rgba(255, 255, 255, calc(var(--w-border-op, 0.26) + 0.35));
+}
+
+.widget.glass-surface.surf-tinted {
+    background: linear-gradient(155deg, rgba(8, 10, 16, calc(var(--w-opacity, 0.48) + 0.16)), rgba(4, 6, 10, var(--w-opacity, 0.48)));
+}
+
+.widget.glass-surface.surf-dotmatrix {
+    background: radial-gradient(circle, rgba(255, 255, 255, 0.11) 1px, transparent 1px) 0 0 / 7px 7px, rgba(12, 14, 20, calc(var(--w-opacity, 0.48) + 0.14));
+}
+
+.widget.glass-surface.surf-minimal {
+    background: transparent !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
+.w-mini-range {
+    width: 96px;
+    accent-color: var(--accent);
+    cursor: pointer;
+}
+
+.desktop.edit-mode .widget {
+    cursor: grab;
+    outline: 2px dashed var(--accent);
+    outline-offset: 4px;
+}
+
+.desktop.edit-mode .widget.dragging {
+    cursor: grabbing;
+    transform: scale(1.02);
+    z-index: 30;
+}
+
+.drag-badge {
+    display: none;
+    position: absolute;
+    top: -11px;
+    right: 12px;
+    background: var(--accent);
+    color: #ffffff;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    letter-spacing: 0.5px;
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
+}
+
+.desktop.edit-mode .drag-badge {
+    display: block;
+}
+
+.w-clock {
+    padding: 12px 26px;
+    text-align: center;
+    background: transparent;
+    border: 1px solid transparent;
+    box-shadow: none;
+}
+
+.desktop.edit-mode .w-clock {
+    background: var(--glass-card);
+    backdrop-filter: blur(12px);
+}
+
+.hero-time {
+    font-family: var(--clock-font);
+    font-size: 98px;
+    font-weight: 900;
+    line-height: 0.94;
+    letter-spacing: 5px;
+    color: var(--fg);
+    text-shadow: 0 12px 34px rgba(0, 0, 0, 0.32);
+}
+
+body.light .hero-time {
+    text-shadow: 0 8px 26px rgba(255, 255, 255, 0.72);
+}
+
+.hero-date {
+    margin-top: 10px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 2.2px;
+    color: var(--dim);
+    text-transform: uppercase;
+}
+
+.w-calendar {
+    width: 138px;
+    height: 138px;
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.cal-month {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 1.8px;
+    color: var(--accent);
+}
+
+.cal-day {
+    font-size: 50px;
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: -1px;
+}
+
+.cal-weekday {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    color: var(--dim);
+}
+
+.w-connect {
+    width: 158px;
+    height: 138px;
+    padding: 15px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.w-kicker {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 1.4px;
+    color: var(--dim);
+    text-transform: uppercase;
+}
+
+.conn-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 10px;
+    border-radius: 13px;
+    background: var(--glass-card);
+    border: 1px solid var(--border-soft);
+    cursor: pointer;
+    transition: all 0.16s ease;
+}
+
+.conn-row.on {
+    background: var(--pill-bg);
+    color: var(--pill-fg);
+    border-color: transparent;
+}
+
+.conn-row img {
+    width: 15px;
+    height: 15px;
+}
+
+.conn-name {
+    font-size: 11.5px;
+    font-weight: 700;
+}
+
+.w-media {
+    width: 310px;
+    padding: 13px 15px;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+}
+
+.media-art {
+    width: 54px;
+    height: 54px;
+    border-radius: 13px;
+    object-fit: cover;
+    border: 1px solid var(--border-soft);
+    flex-shrink: 0;
+}
+
+.media-info {
+    flex: 1;
+    min-width: 0;
+}
+
+.media-title {
+    font-size: 14px;
+    font-weight: 800;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.media-artist {
+    font-size: 11.5px;
+    color: var(--dim);
+    margin-top: 2px;
+}
+
+.media-progress {
+    margin-top: 9px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--glass-card-hi);
+    overflow: hidden;
+}
+
+.media-progress-fill {
+    width: 58%;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--accent);
+}
+
+.media-btns {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.m-play {
+    width: 36px;
+    height: 36px;
+    border-radius: 999px;
+    border: none;
+    background: var(--pill-bg);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+}
+
+.m-next {
+    width: 32px;
+    height: 32px;
+    border-radius: 999px;
+    border: 1px solid var(--border-soft);
+    background: var(--glass-card);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+}
+
+.m-play img, .m-next img {
+    width: 15px;
+    height: 15px;
+}
+
+.w-activity {
+    width: 310px;
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.act-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.act-segbar {
+    height: 8px;
+    border-radius: 999px;
+    background: var(--glass-card);
+    display: flex;
+    gap: 4px;
+    padding: 2px;
+}
+
+.act-seg-1 { flex: 2.2; border-radius: 999px; background: var(--accent); }
+.act-seg-2 { flex: 3.8; border-radius: 999px; background: var(--fg); opacity: 0.85; }
+.act-seg-3 { flex: 4.0; border-radius: 999px; background: var(--dim); opacity: 0.35; }
+
+.act-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.act-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+}
+
+.act-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+}
+
+.dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+}
+
+.dot.accent { background: var(--accent); }
+.dot.fg { background: var(--fg); }
+.dot.dim { background: var(--dim); }
+
+.act-val {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    color: var(--dim);
+}
+
+.w-note {
+    width: 276px;
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.note-body {
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--fg);
+    white-space: pre-line;
+}
+
+.dock-wrap {
+    position: fixed;
+    bottom: 16px;
+    left: 0;
+    right: 0;
+    display: flex;
+    justify-content: center;
+    z-index: 40;
+    pointer-events: none;
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), bottom 0.22s ease;
+}
+
+.dock-wrap.dock-edge {
+    bottom: 0;
+}
+
+.dock-wrap.autohide {
+    transform: translateY(74px);
+    padding-top: 22px;
+    pointer-events: auto;
+}
+
+.dock-wrap.autohide:hover {
+    transform: translateY(0);
+}
+
+.dock-wrap.autohide::before {
+    content: '';
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 112px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.52);
+    transition: opacity 0.2s;
+}
+
+.dock-wrap.autohide:hover::before {
+    opacity: 0;
+}
+
+.dock {
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 9px 13px;
+    border-radius: calc(var(--radius) + 4px);
+    transition: all 0.22s ease;
+}
+
+.dock.style-windows_bar {
+    width: 100vw;
+    justify-content: center;
+    border-radius: 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    padding: 6px 20px;
+    gap: 6px;
+}
+
+.dock.style-windows_bar .dock-item {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    background: transparent;
+    border-color: transparent;
+}
+
+.dock.style-windows_bar .dock-item::after {
+    content: '';
+    position: absolute;
+    bottom: 2px;
+    width: 5px;
+    height: 3px;
+    border-radius: 99px;
+    background: var(--dim);
+    opacity: 0.65;
+}
+
+.dock.style-windows_bar .dock-item:nth-child(4)::after,
+.dock.style-windows_bar .dock-item:nth-child(7)::after {
+    width: 14px;
+    background: var(--accent);
+    opacity: 1;
+}
+
+.dock.style-nothing_dots {
+    background: radial-gradient(circle, rgba(255, 255, 255, 0.10) 1px, transparent 1px) 0 0 / 7px 7px, rgba(10, 12, 17, 0.88);
+    border-radius: 999px;
+    padding: 7px 14px;
+    gap: 8px;
+}
+
+.dock.style-nothing_dots .dock-item {
+    width: 42px;
+    height: 42px;
+    border-radius: 999px;
+}
+
+.dock.style-compact_rail {
+    padding: 5px 9px;
+    gap: 5px;
+    border-radius: 16px;
+}
+
+.dock.style-compact_rail .dock-item {
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+}
+
+.dock.style-compact_rail .dock-item img {
+    width: 17px;
+    height: 17px;
+}
+
+.dock-item {
+    position: relative;
+    width: 46px;
+    height: 46px;
+    border-radius: 15px;
+    background: var(--glass-card);
+    border: 1px solid var(--border-soft);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dock-item:hover {
+    transform: translateY(-4px) scale(1.06);
+    background: var(--glass-card-hi);
+    border-color: var(--accent);
+}
+
+.dock-item.active-btn {
+    background: rgba(var(--accent-rgb), 0.22);
+    border-color: var(--accent);
+}
+
+.dock-item img {
+    width: 21px;
+    height: 21px;
+}
+
+.dock-sep {
+    width: 1px;
+    height: 26px;
+    background: var(--border-soft);
+    margin: 0 2px;
+}
+
+.modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: var(--scrim);
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 80;
+}
+
+.modal-backdrop.open {
+    display: flex;
+}
+
+.cc-box {
+    width: 632px;
+    border-radius: calc(var(--radius) + 6px);
+    padding: 22px;
+    display: grid;
+    grid-template-columns: 1fr 164px;
+    gap: 16px;
+    background: var(--glass-panel);
+    backdrop-filter: blur(34px) saturate(195%);
+    border: 1px solid var(--border-rim);
+    box-shadow: var(--top-specular), 0 32px 74px rgba(0, 0, 0, 0.56);
+}
+
+.cc-left {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.cc-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 4px 4px 2px;
+}
+
+.cc-time {
+    font-family: var(--clock-font);
+    font-size: 42px;
+    font-weight: 900;
+    letter-spacing: 2px;
+    line-height: 1;
+}
+
+.cc-date {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1.2px;
+    color: var(--dim);
+    text-transform: uppercase;
+}
+
+.cc-toggles {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+}
+
+.cc-pill {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 9px 14px 9px 9px;
+    border-radius: 999px;
+    background: var(--glass-card);
+    border: 1px solid var(--border-soft);
+    cursor: pointer;
+    transition: all 0.16s ease;
+}
+
+.cc-pill.on {
+    background: var(--pill-bg);
+    color: var(--pill-fg);
+    border-color: transparent;
+}
+
+.cc-well {
+    width: 36px;
+    height: 36px;
+    border-radius: 999px;
+    background: var(--glass-card-hi);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+}
+
+.cc-pill.on .cc-well {
+    background: var(--well-bg);
+}
+
+.cc-well img {
+    width: 17px;
+    height: 17px;
+}
+
+.cc-pill-title {
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.cc-pill-sub {
+    font-size: 10.5px;
+    opacity: 0.72;
+}
+
+.cc-actions {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+}
+
+.cc-round {
+    height: 44px;
+    border-radius: 999px;
+    background: var(--glass-card);
+    border: 1px solid var(--border-soft);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    transition: all 0.16s;
+}
+
+.cc-round:hover {
+    background: var(--glass-card-hi);
+    border-color: var(--accent);
+}
+
+.cc-round img {
+    width: 18px;
+    height: 18px;
+}
+
+.cc-section {
+    background: var(--glass-card);
+    border: 1px solid var(--border-soft);
+    border-radius: 18px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+}
+
+.cc-chips {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+}
+
+.cc-right {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+}
+
+.vslider {
+    position: relative;
+    height: 100%;
+    min-height: 292px;
+    border-radius: 999px;
+    background: var(--glass-card);
+    border: 1px solid var(--border-soft);
+    overflow: hidden;
+    cursor: ns-resize;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: center;
+    padding: 14px 0 16px;
+}
+
+.vslider-fill {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: var(--pill-bg);
+    border-radius: 14px 14px 999px 999px;
+    transition: height 0.12s ease;
+}
+
+.vslider-pct {
+    position: relative;
+    z-index: 2;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--dim);
+}
+
+.vslider-bot {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    color: var(--pill-fg);
+}
+
+.vslider-bot img {
+    width: 18px;
+    height: 18px;
+}
+
+.vslider-lbl {
+    font-size: 9.5px;
+    font-weight: 800;
+    letter-spacing: 0.8px;
+}
+
+.hub-window {
+    width: 960px;
+    height: 616px;
+    border-radius: calc(var(--radius) + 4px);
+    background: var(--glass-panel);
+    backdrop-filter: blur(36px) saturate(195%);
+    border: 1px solid var(--border-rim);
+    box-shadow: var(--top-specular), 0 34px 80px rgba(0, 0, 0, 0.58);
+    display: grid;
+    grid-template-columns: 248px 1fr;
+    overflow: hidden;
+}
+
+.hub-sidebar {
+    background: var(--glass-sidebar);
+    border-right: 1px solid var(--border-soft);
+    padding: 18px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.hub-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 8px 16px;
+}
+
+.hub-brand-dot {
+    width: 11px;
+    height: 11px;
+    border-radius: 999px;
+    background: var(--accent);
+    box-shadow: 0 0 12px rgba(var(--accent-rgb), 0.65);
+}
+
+.hub-brand-title {
+    font-size: 16px;
+    font-weight: 800;
+    letter-spacing: -0.2px;
+}
+
+.hub-brand-sub {
+    font-size: 11px;
+    color: var(--dim);
+}
+
+.hub-nav {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 14px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--dim);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+    font-family: inherit;
+    transition: all 0.15s;
+}
+
+.hub-nav:hover {
+    background: var(--glass-card);
+    color: var(--fg);
+}
+
+.hub-nav.active {
+    background: var(--glass-card-hi);
+    color: var(--fg);
+    border-color: var(--border-soft);
+    font-weight: 700;
+}
+
+.hub-nav img {
+    width: 17px;
+    height: 17px;
+}
+
+.hub-sidebar-foot {
+    margin-top: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.hub-cta {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 10px 14px;
+    border-radius: 14px;
+    border: none;
+    background: var(--accent);
+    color: #ffffff;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.hub-cta img {
+    width: 15px;
+    height: 15px;
+}
+
+.hub-main {
+    padding: 20px 26px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.hub-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+}
+
+.hub-title {
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: -0.3px;
+}
+
+.hub-sub {
+    font-size: 12.5px;
+    color: var(--dim);
+    margin-top: 3px;
+}
+
+.hub-close {
+    width: 32px;
+    height: 32px;
+    border-radius: 999px;
+    border: 1px solid var(--border-soft);
+    background: var(--glass-card);
+    color: var(--fg);
+    font-size: 16px;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+}
+
+.hub-card {
+    background: var(--glass-card);
+    border: 1px solid var(--border-soft);
+    border-radius: 18px;
+    padding: 13px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.hub-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.hub-row-title {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.hub-row-sub {
+    font-size: 11.5px;
+    color: var(--dim);
+    margin-top: 2px;
+}
+
+.swatch-row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+}
+
+.swatch {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px 6px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border-soft);
+    background: var(--glass-card);
+    color: var(--fg);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.swatch.active {
+    border-color: var(--accent);
+    background: rgba(var(--accent-rgb), 0.16);
+}
+
+.swatch-dot {
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+}
+
+.slider-line {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.slider-top {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12.5px;
+    font-weight: 600;
+}
+
+.slider-val {
+    font-family: 'JetBrains Mono', monospace;
+    color: var(--dim);
+}
+
+input[type=range] {
+    width: 100%;
+    accent-color: var(--accent);
+    cursor: pointer;
+}
+
+.switch {
+    position: relative;
+    width: 44px;
+    height: 24px;
+    border-radius: 999px;
+    background: var(--glass-card-hi);
+    border: 1px solid var(--border-soft);
+    cursor: pointer;
+    transition: background 0.18s;
+    flex-shrink: 0;
+}
+
+.switch.on {
+    background: var(--accent);
+    border-color: var(--accent);
+}
+
+.switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 999px;
+    background: #ffffff;
+    transition: transform 0.18s ease;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+}
+
+.switch.on::after {
+    transform: translateX(20px);
+}
+
+.wall-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+}
+
+.wall-card {
+    border-radius: 15px;
+    overflow: hidden;
+    background: var(--glass-card);
+    border: 2px solid var(--border-soft);
+    cursor: pointer;
+    transition: all 0.18s;
+}
+
+.wall-card.active {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.22);
+}
+
+.wall-thumb {
+    width: 100%;
+    height: 112px;
+    object-fit: cover;
+    display: block;
+}
+
+.wall-meta {
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.wall-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--fg);
+}
+
+.wall-desc {
+    font-size: 10px;
+    color: var(--dim);
+}
+
+.key-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.key-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 11px;
+    border-radius: 12px;
+    background: var(--glass-card);
+    border: 1px solid var(--border-soft);
+    font-size: 11.5px;
+}
+
+.kbd {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--accent);
+}
+
+.gesture-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+}
+
+.gesture-tile {
+    padding: 9px 11px;
+    border-radius: 14px;
+    background: var(--glass-card);
+    border: 1px solid var(--border-soft);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    cursor: pointer;
+    transition: transform 0.28s cubic-bezier(0.22, 1.35, 0.36, 1), border-color 0.16s, background 0.16s;
+}
+
+.gesture-tile:hover {
+    transform: translateY(-2px) scale(1.02);
+    border-color: var(--accent);
+    background: var(--glass-card-hi);
+}
+
+.gesture-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--accent);
+}
+
+.gesture-name {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--fg);
+}
+
+.gesture-sub {
+    font-size: 10.5px;
+    color: var(--dim);
+}
+
+.sensor-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.sensor-pill {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10.5px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    background: var(--glass-card-hi);
+    border: 1px solid var(--border-soft);
+    color: var(--dim);
+}
+
+.adapt-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.adapt-item {
+    padding: 10px 12px;
+    border-radius: 14px;
+    background: var(--glass-card);
+    border: 1px solid var(--border-soft);
+}
+
+.widget-canvas {
+    transition: transform 0.42s cubic-bezier(0.22, 1.15, 0.36, 1), opacity 0.25s ease;
+}
+
+.modal-backdrop.open .hub-window,
+.modal-backdrop.open .cc-box {
+    animation: macSpringPop 0.36s cubic-bezier(0.22, 1.18, 0.36, 1);
+}
+
+@keyframes macSpringPop {
+    0% { opacity: 0; transform: scale(0.93) translateY(10px); }
+    100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.store-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--glass-card);
+    border: 1px solid var(--border-soft);
+    border-radius: 999px;
+    padding: 7px 14px;
+    min-width: 268px;
+}
+
+.store-search img {
+    width: 15px;
+    height: 15px;
+    opacity: 0.72;
+}
+
+.store-search input {
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--fg);
+    font-size: 12px;
+    font-family: inherit;
+    width: 100%;
+}
+
+.store-search input::placeholder {
+    color: var(--dim);
+}
+
+.store-hero {
+    border-radius: 18px;
+    padding: 14px 18px;
+    background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.22) 0%, rgba(255, 255, 255, 0.06) 55%, rgba(59, 158, 255, 0.12) 100%);
+    border: 1px solid rgba(var(--accent-rgb), 0.36);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+}
+
+.store-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+}
+
+.store-card {
+    background: var(--glass-card);
+    border: 1px solid var(--border-soft);
+    border-radius: 16px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.store-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.store-ico {
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+    background: var(--glass-card-hi);
+    border: 1px solid var(--border-soft);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+}
+
+.store-ico img {
+    width: 19px;
+    height: 19px;
+}
+
+.replace-tag {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--accent);
+}
+
+.store-desc {
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--dim);
+}
+
+.store-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: auto;
+}
+
+.glyph-radar-box {
+    position: relative;
+    border-radius: 18px;
+    padding: 16px 20px;
+    background: radial-gradient(circle at 50% 50%, rgba(var(--accent-rgb), 0.16) 0%, rgba(255, 255, 255, 0.04) 55%, rgba(0, 0, 0, 0.20) 100%);
+    border: 1px solid var(--border-rim);
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 14px;
+}
+
+.radar-core {
+    width: 108px;
+    height: 108px;
+    border-radius: 999px;
+    border: 2px dashed rgba(255, 255, 255, 0.34);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    background: rgba(12, 14, 22, 0.65);
+    box-shadow: 0 0 0 8px rgba(var(--accent-rgb), 0.10), inset 0 0 18px rgba(var(--accent-rgb), 0.22);
+    text-align: center;
+}
+
+.radar-core-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    background: var(--accent);
+    box-shadow: 0 0 12px var(--accent);
+}
+
+.radar-core-title {
+    font-family: 'Doto', monospace;
+    font-size: 13px;
+    font-weight: 900;
+    letter-spacing: 1px;
+}
+
+.radar-core-sub {
+    font-size: 9.5px;
+    color: var(--dim);
+    letter-spacing: 0.8px;
+}
+
+.radar-col {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.eco-node {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 14px;
+    background: var(--glass-card);
+    border: 1px solid var(--border-soft);
+    cursor: pointer;
+    transition: all 0.16s;
+}
+
+.eco-node:hover {
+    border-color: var(--accent);
+    background: var(--glass-card-hi);
+}
+
+.eco-node img {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+}
+
+.eco-node-stat {
+    margin-left: auto;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--accent);
+}
+
+.bud-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+}
+
+.bud-card {
+    background: var(--glass-card);
+    border: 1px solid var(--border-soft);
+    border-radius: 16px;
+    padding: 12px 14px;
+    text-align: center;
+}
+
+.bud-pct {
+    font-family: 'Doto', monospace;
+    font-size: 32px;
+    font-weight: 900;
+    margin: 4px 0;
+}
+
+.phone-layout {
+    display: grid;
+    grid-template-columns: 1fr 224px;
+    gap: 14px;
+    align-items: start;
+}
+
+.phone-frame {
+    width: 224px;
+    height: 454px;
+    border-radius: 30px;
+    padding: 12px;
+    background: linear-gradient(165deg, rgba(255, 255, 255, 0.16), rgba(10, 12, 18, 0.92));
+    border: 2px solid rgba(255, 255, 255, 0.30);
+    box-shadow: 0 22px 48px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.phone-screen {
+    flex: 1;
+    border-radius: 20px;
+    background: linear-gradient(155deg, #161923 0%, #090a0f 55%, #240d13 100%);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.phone-cam {
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    background: #000;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    margin: 0 auto 2px;
+}
+
+.phone-clock {
+    font-family: 'Doto', monospace;
+    font-size: 36px;
+    font-weight: 900;
+    text-align: center;
+    letter-spacing: 2px;
+}
+
+.phone-card {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 14px;
+    padding: 9px 10px;
+    font-size: 10.5px;
+}
+
+.phone-icons {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 7px;
+    margin-top: auto;
+}
+
+.phone-app {
+    height: 34px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.12);
+    display: grid;
+    place-items: center;
+}
+
+.phone-app img {
+    width: 15px;
+    height: 15px;
+}
+
+.lan-hero {
+    display: grid;
+    grid-template-columns: 1fr 122px;
+    gap: 14px;
+    align-items: center;
+}
+
+.lan-url {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--accent);
+    padding: 8px 12px;
+    border-radius: 12px;
+    background: rgba(var(--accent-rgb), 0.14);
+    border: 1px solid rgba(var(--accent-rgb), 0.34);
+    margin-top: 6px;
+}
+
+.qr-box {
+    width: 122px;
+    height: 122px;
+    border-radius: 16px;
+    background: #ffffff;
+    padding: 10px;
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 3px;
+}
+
+.qr-dot {
+    border-radius: 999px;
+    background: #0d0f14;
+}
+
+.qr-dot.red {
+    background: var(--accent);
+}
+
+.qr-dot.off {
+    background: transparent;
+}
+
+.lan-files {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.lan-file {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 9px 12px;
+    border-radius: 12px;
+    background: var(--glass-card);
+    border: 1px solid var(--border-soft);
+    font-size: 11.5px;
+}
+
+.vpn-ring-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 16px 10px;
+    border-radius: 20px;
+    background: radial-gradient(circle at 50% 42%, rgba(var(--accent-rgb), 0.22), rgba(255, 255, 255, 0.04) 68%);
+    border: 1px solid var(--border-soft);
+}
+
+.vpn-ring {
+    width: 114px;
+    height: 114px;
+    border-radius: 999px;
+    border: 3px solid var(--accent);
+    background: rgba(10, 12, 18, 0.72);
+    box-shadow: 0 0 0 8px rgba(var(--accent-rgb), 0.14), inset 0 0 22px rgba(var(--accent-rgb), 0.28);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.vpn-ring.off {
+    border-color: var(--border-rim);
+    box-shadow: none;
+}
+
+.vpn-ring img {
+    width: 28px;
+    height: 28px;
+}
+
+.vpn-srv {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 11px 14px;
+    border-radius: 14px;
+    background: var(--glass-card);
+    border: 1px solid var(--border-soft);
+    cursor: pointer;
+}
+
+.vpn-srv.active {
+    border-color: var(--accent);
+    background: rgba(var(--accent-rgb), 0.14);
+}
+
+.ping-pill {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    font-weight: 700;
+    color: #26c978;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: rgba(38, 201, 120, 0.14);
+}
+
+.ai-stream {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow-y: auto;
+}
+
+.ai-msg {
+    padding: 9px 13px;
+    border-radius: 15px;
+    background: var(--glass-card);
+    border: 1px solid var(--border-soft);
+    font-size: 11.5px;
+    line-height: 1.42;
+}
+
+.ai-msg.bot {
+    background: linear-gradient(145deg, rgba(var(--accent-rgb), 0.12), rgba(255, 255, 255, 0.06));
+    border-color: rgba(var(--accent-rgb), 0.30);
+}
+
+.ai-input-bar {
+    display: flex;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 999px;
+    background: var(--glass-card);
+    border: 1px solid var(--border-rim);
+}
+
+.ai-input-bar input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--fg);
+    font-size: 12.5px;
+    padding: 0 8px;
+    font-family: inherit;
+}
+
+.vm-card {
+    display: grid;
+    grid-template-columns: 166px 1fr;
+    gap: 14px;
+    padding: 14px;
+    border-radius: 18px;
+    background: var(--glass-card);
+    border: 1px solid var(--border-soft);
+    align-items: center;
+}
+
+.vm-thumb {
+    height: 98px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #0c2649 0%, #1d4e89 48%, #0a1426 100%);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.vm-thumb.linux {
+    background: linear-gradient(135deg, #2b1019 0%, #161a26 55%, #0c0e14 100%);
+}
+
+.w-prev-chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: 'Doto', monospace;
+    font-size: 16px;
+    font-weight: 900;
+    color: var(--fg);
+    background: var(--glass-card-hi);
+    border: 1px solid var(--border-soft);
+    border-radius: 12px;
+    padding: 5px 10px;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.w-prev-chip.dotmatrix {
+    background: radial-gradient(circle, rgba(255, 255, 255, 0.14) 1px, transparent 1px) 0 0 / 6px 6px, rgba(16, 19, 28, 0.85);
+    border-color: rgba(255, 255, 255, 0.22);
+    color: #fff;
+}
+
+.w-prev-chip.crimson {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+}
+
+.w-prev-chip.inverted {
+    background: var(--pill-bg);
+    color: var(--pill-fg);
+}
+
+.panel-style-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 9px;
+}
+
+.panel-card {
+    padding: 10px 10px 9px;
+    border-radius: 14px;
+    background: var(--glass-card);
+    border: 1.5px solid var(--border-soft);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    transition: all 0.16s ease;
+}
+
+.panel-card:hover {
+    border-color: var(--border-rim);
+    background: var(--glass-card-hi);
+}
+
+.panel-card.active {
+    border-color: var(--accent);
+    background: rgba(var(--accent-rgb), 0.14);
+}
+
+.panel-mini {
+    height: 36px;
+    border-radius: 9px;
+    background: rgba(8, 10, 16, 0.56);
+    border: 1px solid var(--border-soft);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 6px;
+    position: relative;
+    overflow: hidden;
+}
+
+.mini-pill {
+    height: 12px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.28);
+    border: 1px solid rgba(255, 255, 255, 0.36);
+}
+
+.mini-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--accent);
+}
+
+.agent-badge-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.agent-badge {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #26c978;
+    background: rgba(38, 201, 120, 0.13);
+    border: 1px solid rgba(38, 201, 120, 0.30);
+    padding: 3px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+}
+
+.agent-recipe-row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+}
+
+.agent-recipe {
+    padding: 7px 10px;
+    border-radius: 12px;
+    background: var(--glass-card);
+    border: 1px solid var(--border-soft);
+    color: var(--fg);
+    font-size: 10.5px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+    line-height: 1.3;
+    font-family: inherit;
+    transition: all 0.15s;
+}
+
+.agent-recipe:hover {
+    border-color: var(--accent);
+    background: var(--glass-card-hi);
+}
+
+.drv-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+}
+
+.drv-card {
+    padding: 12px 14px;
+    border-radius: 15px;
+    background: var(--glass-card);
+    border: 1px solid var(--border-soft);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.drv-card.on {
+    border-color: rgba(var(--accent-rgb), 0.42);
+    background: linear-gradient(145deg, rgba(var(--accent-rgb), 0.10), var(--glass-card));
+}
+
+.drv-tag {
+    font-size: 9.5px;
+    font-weight: 800;
+    letter-spacing: 0.9px;
+    color: var(--accent);
+}
+
+.drv-tag.opt {
+    color: var(--dim);
+}
+
+.pm-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 28px;
+}
+
+.pm-time {
+    font-family: var(--clock-font);
+    font-size: 72px;
+    font-weight: 900;
+    letter-spacing: 4px;
+}
+
+.pm-row {
+    display: flex;
+    gap: 22px;
+}
+
+.pm-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 11px;
+    cursor: pointer;
+}
+
+.pm-circle {
+    width: 74px;
+    height: 74px;
+    border-radius: 999px;
+    background: var(--glass-panel);
+    border: 1px solid var(--border-rim);
+    box-shadow: var(--top-specular), var(--shadow);
+    display: grid;
+    place-items: center;
+    transition: all 0.18s;
+}
+
+.pm-item:hover .pm-circle {
+    transform: translateY(-4px);
+    border-color: var(--accent);
+}
+
+.pm-circle.primary {
+    background: var(--pill-bg);
+    border-color: transparent;
+}
+
+.pm-item.danger:hover .pm-circle {
+    background: var(--accent);
+    border-color: var(--accent);
+}
+
+.pm-circle img {
+    width: 24px;
+    height: 24px;
+}
+
+.pm-lbl {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1.4px;
+    color: var(--dim);
+}
+
+.pm-hint {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1.6px;
+    color: var(--dim);
+    margin-top: 8px;
+}
+</style>
+</head>
+<body>
+<div class="desktop" id="desktop">
+    <div class="topbar-wrap" id="topbarWrap">
+        <div class="topbar glass-surface" id="topbar">
+            <div class="tb-seg">
+                <div class="ws-group" id="wsGroup">
+                    <div class="ws-dot active"></div>
+                    <div class="ws-dot"></div>
+                    <div class="ws-dot"></div>
+                    <div class="ws-dot"></div>
+                </div>
+                <button class="tb-agent-pill" id="tbAgentBtn" title="Nothing OS Agent (Super+Shift+A)"><span>✦</span> ИИ</button>
+            </div>
+            <div class="tb-sep"></div>
+            <div class="tb-seg">
+                <div class="tb-stat" id="tbBell" title="Уведомления (Super+N)">
+                    <img data-svg="bell" alt="">
+                </div>
+                <div class="tb-clock" id="tbClock" title="Центр управления (Super+A)">14 : 28</div>
+            </div>
+            <div class="tb-sep"></div>
+            <div class="tb-seg">
+                <div class="tb-stat" id="tbWifi" title="Сеть: Nothing_5G">
+                    <img data-svg="wifi" alt="">
+                </div>
+                <div class="tb-stat" id="tbVol" title="Громкость">
+                    <img data-svg="volume" alt=""><span id="tbVolVal">72</span>
+                </div>
+                <div class="tb-stat" id="tbBat" title="Заряд батареи: 84%">
+                    <img data-svg="battery" alt=""><span id="tbBatVal">84%</span>
+                </div>
+                <div class="tb-stat" id="tbCpu" style="display:none" title="Процессор и температура ПК">
+                    <span id="tbCpuVal">CPU 18%</span>
+                </div>
+                <div class="tb-stat" id="tbTemp" style="display:none" title="Температура CPU">
+                    <span id="tbTempVal">42°C</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="edit-banner glass-surface" id="editBanner">
+        <span class="edit-banner-label">РЕЖИМ РЕДАКТИРОВАНИЯ • Перетаскивайте виджеты</span>
+        <button class="chip" data-preset="classic">Классика</button>
+        <button class="chip" data-preset="minimal">Минимализм</button>
+        <button class="chip" data-preset="studio">Ноутбук Про</button>
+        <button class="chip active" id="editDoneBtn">Готово</button>
+    </div>
+
+    <div class="widget-canvas" id="widgetCanvas">
+        <div class="widget w-clock" data-wid="clock">
+            <span class="drag-badge">Часы</span>
+            <div class="hero-time" id="heroTime">14:28</div>
+            <div class="hero-date" id="heroDate">ПЯТНИЦА, 04 ДЕКАБРЯ</div>
+        </div>
+
+        <div class="widget glass-surface w-calendar" data-wid="calendar">
+            <span class="drag-badge">Календарь</span>
+            <div class="cal-month">ДЕК</div>
+            <div class="cal-day">04</div>
+            <div class="cal-weekday">ПЯТНИЦА</div>
+        </div>
+
+        <div class="widget glass-surface w-connect" data-wid="connect">
+            <span class="drag-badge">Сеть</span>
+            <div class="w-kicker">Подключение</div>
+            <div class="conn-row on" id="wWifiBtn">
+                <img data-svg="wifi" data-inv="1" alt="">
+                <span class="conn-name">Wi-Fi</span>
+            </div>
+            <div class="conn-row on" id="wBtBtn">
+                <img data-svg="bluetooth" data-inv="1" alt="">
+                <span class="conn-name">Bluetooth</span>
+            </div>
+        </div>
+
+        <div class="widget glass-surface w-media" data-wid="media">
+            <span class="drag-badge">Медиа</span>
+            <img class="media-art" src="assets/album-placeholder.png" alt="">
+            <div class="media-info">
+                <div class="media-title" id="mediaTitle">Ночной импульс</div>
+                <div class="media-artist">Nothing Аудио</div>
+                <div class="media-progress"><div class="media-progress-fill"></div></div>
+            </div>
+            <div class="media-btns">
+                <button class="m-play" id="mediaPlayBtn"><img data-svg="pause" data-inv="1" alt=""></button>
+                <button class="m-next" id="mediaNextBtn"><img data-svg="next" alt=""></button>
+            </div>
+        </div>
+
+        <div class="widget glass-surface w-activity" data-wid="activity">
+            <span class="drag-badge">Система</span>
+            <div class="act-head">
+                <span class="w-kicker">АКТИВНОСТЬ СИСТЕМЫ</span>
+                <span class="w-kicker">СЕГОДНЯ</span>
+            </div>
+            <div class="act-segbar">
+                <div class="act-seg-1"></div>
+                <div class="act-seg-2"></div>
+                <div class="act-seg-3"></div>
+            </div>
+            <div class="act-rows">
+                <div class="act-row">
+                    <div class="act-left"><span class="dot accent"></span>Процессор</div>
+                    <div class="act-val">18%</div>
+                </div>
+                <div class="act-row">
+                    <div class="act-left"><span class="dot fg"></span>Память</div>
+                    <div class="act-val">4.2 ГБ</div>
+                </div>
+                <div class="act-row">
+                    <div class="act-left"><span class="dot dim"></span><span id="actThirdLbl">Питание</span></div>
+                    <div class="act-val" id="actThirdVal">84% • Баланс</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="widget glass-surface w-note" data-wid="note">
+            <span class="drag-badge">Заметка</span>
+            <div class="w-kicker">БЫСТРАЯ ЗАМЕТКА</div>
+            <div class="note-body" id="noteBody">Добро пожаловать в NothingArch 3.5
+Super + , — Настройки системы
+Super + Shift + D — Перемещение виджетов</div>
+        </div>
+    </div>
+
+    <div class="dock-wrap" id="dockWrap">
+        <div class="dock glass-surface" id="dockEl">
+            <button class="dock-item" title="Браузер Firefox"><img data-svg="browser" alt=""></button>
+            <button class="dock-item" title="Терминал Kitty"><img data-svg="terminal" alt=""></button>
+            <button class="dock-item" title="Файлы Thunar"><img data-svg="files" alt=""></button>
+            <button class="dock-item" id="dockStore" title="Магазин NothingArch (Super+S)"><img data-svg="store" alt=""></button>
+            <button class="dock-item" id="dockEco" title="Экосистема Nothing Glyph Connect (Super+G)"><img data-svg="ecosystem" alt=""></button>
+            <button class="dock-item" id="dockVpn" title="Nothing VPN / Happ (Super+U)"><img data-svg="vpn" alt=""></button>
+            <button class="dock-item" id="dockAi" title="Nothing Essential AI (Super+I)"><img data-svg="ai" alt=""></button>
+            <button class="dock-item" id="dockVm" title="Nothing VM Studio KVM (Super+Shift+V)"><img data-svg="vm" alt=""></button>
+            <button class="dock-item" title="Все приложения"><img data-svg="apps" alt=""></button>
+            <div class="dock-sep"></div>
+            <button class="dock-item" id="dockEdit" title="Переместить виджеты (Super+Shift+D)"><img data-svg="layout" alt=""></button>
+            <button class="dock-item" id="dockSettings" title="Настройки NothingArch (Super+,)"><img data-svg="settings" alt=""></button>
+            <button class="dock-item" id="dockCC" title="Центр управления (Super+A)"><img data-svg="sliders" alt=""></button>
+            <button class="dock-item" id="dockTheme" title="Сменить тему (Super+Shift+T)"><img data-svg="theme" alt=""></button>
+            <button class="dock-item" id="dockPower" title="Меню питания (Super+Shift+E)"><img data-svg="power" alt=""></button>
+        </div>
+    </div>
+
+    <div class="modal-backdrop" id="ccModal">
+        <div class="cc-box">
+            <div class="cc-left">
+                <div class="cc-header">
+                    <div class="cc-time" id="ccTime">14:28</div>
+                    <div class="cc-date">ПЯТНИЦА, 04 ДЕКАБРЯ</div>
+                </div>
+                <div class="cc-toggles">
+                    <div class="cc-pill on" id="ccWifi">
+                        <div class="cc-well"><img data-svg="wifi" data-well="1" alt=""></div>
+                        <div>
+                            <div class="cc-pill-title">Wi-Fi</div>
+                            <div class="cc-pill-sub" id="ccWifiSub">Подключено</div>
+                        </div>
+                    </div>
+                    <div class="cc-pill on" id="ccBt">
+                        <div class="cc-well"><img data-svg="bluetooth" data-well="1" alt=""></div>
+                        <div>
+                            <div class="cc-pill-title">Bluetooth</div>
+                            <div class="cc-pill-sub" id="ccBtSub">Готов</div>
+                        </div>
+                    </div>
+                </div>
+                <div class="cc-actions">
+                    <button class="cc-round" id="ccThemeBtn" title="Сменить тему"><img data-svg="theme" alt=""></button>
+                    <button class="cc-round" id="ccSettingsBtn" title="Настройки NothingArch"><img data-svg="settings" alt=""></button>
+                    <button class="cc-round" id="ccEditBtn" title="Редактировать виджеты"><img data-svg="layout" alt=""></button>
+                    <button class="cc-round" id="ccPowerBtn" title="Меню питания"><img data-svg="power" alt=""></button>
+                </div>
+                <div class="cc-section">
+                    <div class="w-kicker" id="ccPowerTitle">РЕЖИМ ПИТАНИЯ НОУТБУКА</div>
+                    <div class="cc-chips" id="ccPowerChips">
+                        <button class="chip" data-prof="eco" id="ccEcoBtn">Эко</button>
+                        <button class="chip active" data-prof="bal">Баланс</button>
+                        <button class="chip" data-prof="perf">Турбо</button>
+                    </div>
+                </div>
+                <div class="cc-section">
+                    <div class="w-kicker">МАСШТАБ ЭКРАНА (HIDPI)</div>
+                    <div class="cc-chips" id="ccScaleChips">
+                        <button class="chip active" data-sc="100">100%</button>
+                        <button class="chip" data-sc="125">125%</button>
+                        <button class="chip" data-sc="150">150%</button>
+                    </div>
+                </div>
+            </div>
+            <div class="cc-right">
+                <div class="vslider" id="volSlider">
+                    <div class="vslider-fill" id="volFill" style="height: 72%"></div>
+                    <div class="vslider-pct" id="volPct">72%</div>
+                    <div class="vslider-bot">
+                        <img data-svg="volume" data-inv="1" alt="">
+                        <span class="vslider-lbl">ЗВУК</span>
+                    </div>
+                </div>
+                <div class="vslider" id="briSlider">
+                    <div class="vslider-fill" id="briFill" style="height: 85%"></div>
+                    <div class="vslider-pct" id="briPct">85%</div>
+                    <div class="vslider-bot">
+                        <img id="briIcon" data-svg="sun" data-inv="1" alt="">
+                        <span class="vslider-lbl" id="briLbl">ЯРК</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal-backdrop" id="settingsModal">
+        <div class="hub-window">
+            <aside class="hub-sidebar">
+                <div class="hub-brand">
+                    <span class="hub-brand-dot"></span>
+                    <div>
+                        <div class="hub-brand-title">NothingArch</div>
+                        <div class="hub-brand-sub">Центр настроек 3.5</div>
+                    </div>
+                </div>
+                <button class="hub-nav active" data-tab="appearance"><img data-svg="theme" alt="">Внешний вид и стекло</button>
+                <button class="hub-nav" data-tab="panels"><img data-svg="layout" alt="">Панели и автоскрытие</button>
+                <button class="hub-nav" data-tab="wallpapers"><img data-svg="wallpaper" alt="">Обои 4K</button>
+                <button class="hub-nav" data-tab="widgets"><img data-svg="layout" alt="">Рабочий стол и виджеты</button>
+                <button class="hub-nav" data-tab="device"><img data-svg="laptop" alt="">Устройство и жесты</button>
+                <button class="hub-nav" data-tab="display"><img data-svg="sliders" alt="">Дисплей и звук</button>
+                <button class="hub-nav" data-tab="network"><img data-svg="wifi" alt="">Сеть и Bluetooth</button>
+                <button class="hub-nav" data-tab="tuning"><img data-svg="terminal" alt="">Тюнинг Linux</button>
+                <button class="hub-nav" data-tab="system"><img data-svg="settings" alt="">Язык и система</button>
+                <div class="hub-sidebar-foot">
+                    <button class="hub-cta" id="hubEditBtn"><img src="assets/svg/layout-light.svg" alt="">Переместить виджеты</button>
+                </div>
+            </aside>
+            <main class="hub-main" id="hubMain"></main>
+        </div>
+    </div>
+
+    <div class="modal-backdrop" id="storeModal">
+        <div class="hub-window" style="width:990px;height:624px">
+            <aside class="hub-sidebar">
+                <div class="hub-brand">
+                    <span class="hub-brand-dot"></span>
+                    <div>
+                        <div class="hub-brand-title">Магазин Nothing</div>
+                        <div class="hub-brand-sub">Удобный переход с Windows</div>
+                    </div>
+                </div>
+                <button class="hub-nav active" data-scat="windows"><img data-svg="windows" alt="">Переход с Windows</button>
+                <button class="hub-nav" data-scat="widgets"><img data-svg="layout" alt="">Виджеты Nothing OS</button>
+                <button class="hub-nav" data-scat="builder"><img data-svg="plus" alt="">Создать виджет</button>
+                <button class="hub-nav" data-scat="all"><img data-svg="store" alt="">Все программы</button>
+                <button class="hub-nav" data-scat="office"><img data-svg="files" alt="">Офис и документы</button>
+                <button class="hub-nav" data-scat="internet"><img data-svg="browser" alt="">Интернет и общение</button>
+                <button class="hub-nav" data-scat="gaming"><img data-svg="laptop" alt="">Игры и .exe (Windows)</button>
+                <button class="hub-nav" data-scat="creative"><img data-svg="wallpaper" alt="">Творчество и медиа</button>
+                <button class="hub-nav" data-scat="dev"><img data-svg="terminal" alt="">Разработка и утилиты</button>
+                <div class="hub-sidebar-foot">
+                    <button class="hub-cta" id="storeBundleBtn"><img src="assets/svg/store-light.svg" alt="">Набор новичка (5)</button>
+                </div>
+            </aside>
+            <main class="hub-main" id="storeMain"></main>
+        </div>
+    </div>
+
+    <div class="modal-backdrop" id="ecoModal">
+        <div class="hub-window" style="width:990px;height:624px">
+            <aside class="hub-sidebar">
+                <div class="hub-brand">
+                    <span class="hub-brand-dot"></span>
+                    <div>
+                        <div class="hub-brand-title">Glyph Connect</div>
+                        <div class="hub-brand-sub">Экосистема Nothing</div>
+                    </div>
+                </div>
+                <button class="hub-nav active" data-etab="radar"><img data-svg="ecosystem" alt="">Радар устройств</button>
+                <button class="hub-nav" data-etab="phone"><img data-svg="phone" alt="">Nothing Phone (3a)</button>
+                <button class="hub-nav" data-etab="earbuds"><img data-svg="earbuds" alt="">Nothing Ear (a)</button>
+                <button class="hub-nav" data-etab="watch"><img data-svg="watch" alt="">CMF Watch Pro 2</button>
+                <button class="hub-nav" data-etab="share"><img data-svg="share" alt="">Общая папка LAN</button>
+                <button class="hub-nav" data-etab="mesh"><img data-svg="laptop" alt="">NothingArch Mesh</button>
+                <div class="hub-sidebar-foot">
+                    <button class="hub-cta" id="ecoPulseBtn"><img src="assets/svg/ecosystem-light.svg" alt="">Послать Glyph-импульс</button>
+                </div>
+            </aside>
+            <main class="hub-main" id="ecoMain"></main>
+        </div>
+    </div>
+
+    <div class="modal-backdrop" id="vpnModal">
+        <div class="hub-window" style="width:970px;height:624px;grid-template-columns:284px 1fr">
+            <aside class="hub-sidebar" id="vpnSide"></aside>
+            <main class="hub-main" id="vpnMain"></main>
+        </div>
+    </div>
+
+    <div class="modal-backdrop" id="aiModal">
+        <div class="hub-window" style="width:980px;height:624px">
+            <aside class="hub-sidebar" id="aiSide"></aside>
+            <main class="hub-main" id="aiMain"></main>
+        </div>
+    </div>
+
+    <div class="modal-backdrop" id="vmModal">
+        <div class="hub-window" style="width:980px;height:624px">
+            <aside class="hub-sidebar" id="vmSide"></aside>
+            <main class="hub-main" id="vmMain"></main>
+        </div>
+    </div>
+
+    <div class="modal-backdrop" id="driversModal">
+        <div class="hub-window" style="width:990px;height:634px;grid-template-columns:266px 1fr">
+            <aside class="hub-sidebar" id="drvSide"></aside>
+            <main class="hub-main" id="drvMain"></main>
+        </div>
+    </div>
+
+    <div class="modal-backdrop" id="powerModal">
+        <div class="pm-box">
+            <div style="text-align:center">
+                <div class="pm-time" id="pmTime">14:28</div>
+                <div class="hero-date">ПЯТНИЦА, 04 ДЕКАБРЯ</div>
+            </div>
+            <div class="pm-row">
+                <div class="pm-item" data-act="lock">
+                    <div class="pm-circle primary"><img data-svg="lock" data-inv="1" alt=""></div>
+                    <span class="pm-lbl">БЛОКИРОВКА</span>
+                </div>
+                <div class="pm-item" data-act="sleep">
+                    <div class="pm-circle"><img data-svg="sleep" alt=""></div>
+                    <span class="pm-lbl">СОН</span>
+                </div>
+                <div class="pm-item" data-act="logout">
+                    <div class="pm-circle"><img data-svg="logout" alt=""></div>
+                    <span class="pm-lbl">ВЫХОД</span>
+                </div>
+                <div class="pm-item" data-act="restart">
+                    <div class="pm-circle"><img data-svg="restart" alt=""></div>
+                    <span class="pm-lbl">ПЕРЕЗАГРУЗКА</span>
+                </div>
+                <div class="pm-item danger" data-act="shutdown">
+                    <div class="pm-circle"><img data-svg="power" alt=""></div>
+                    <span class="pm-lbl">ВЫКЛЮЧЕНИЕ</span>
+                </div>
+            </div>
+            <div class="pm-hint">ESC — ОТМЕНА</div>
+        </div>
+    </div>
+</div>
+
+<script>
+const ACCENTS = [
+    { id: 'red', name: 'Nothing Красный', hex: '#d71921', rgb: '215, 25, 33' },
+    { id: 'white', name: 'Монохром', hex: '#e8eaf0', rgb: '232, 234, 240' },
+    { id: 'ice', name: 'Ледяной Синий', hex: '#3b9eff', rgb: '59, 158, 255' },
+    { id: 'emerald', name: 'Изумруд', hex: '#26c978', rgb: '38, 201, 120' },
+    { id: 'amber', name: 'Янтарь', hex: '#f59e0b', rgb: '245, 158, 11' },
+    { id: 'titanium', name: 'Титан', hex: '#9ca3af', rgb: '156, 163, 175' },
+];
+
+const WALLPAPERS = [
+    { id: 'liquid', name: '01 Жидкое стекло', desc: 'Волна macOS' },
+    { id: 'shapes', name: '02 Монолит', desc: 'Геометрия Nothing' },
+    { id: 'glyph', name: '03 Глиф', desc: 'Матричный узор' },
+    { id: 'silk', name: '04 Шёлк', desc: 'Мягкий градиент' },
+    { id: 'prism', name: '05 Призма', desc: 'Рельефное стекло' },
+    { id: 'orbit', name: '06 Орбита', desc: 'Радар Nothing' },
+    { id: 'aurora', name: '07 Поток', desc: 'Ледяное сияние' },
+    { id: 'matrix', name: '08 Матрица', desc: '3D-точки Nothing' },
+];
+
+const STORE_APPS = [
+    { id: 'onlyoffice', name: 'ONLYOFFICE', replaces: 'Вместо Microsoft Word / Excel', desc: '100% совместимость DOCX, XLSX и PPTX с привычной лентой.', cat: 'office', win: true, src: 'Flatpak', icon: 'files', installed: false, tags: 'word excel office офис' },
+    { id: 'bottles', name: 'Bottles (.exe)', replaces: 'Запуск программ Windows', desc: 'Запуск .exe и .msi программ Windows в изолированных контейнерах.', cat: 'gaming', win: true, src: 'Flatpak', icon: 'windows', installed: true, tags: 'exe wine windows' },
+    { id: 'steam', name: 'Steam + Proton', replaces: 'Игры Windows на Linux', desc: 'Библиотека Steam с автоматическим запуском Windows-игр.', cat: 'gaming', win: true, src: 'Arch Repo', icon: 'laptop', installed: false, tags: 'игры steam proton' },
+    { id: 'gimp', name: 'GIMP 3', replaces: 'Вместо Adobe Photoshop', desc: 'Профессиональный редактор фото, слоёв и графики.', cat: 'creative', win: true, src: 'Arch Repo', icon: 'wallpaper', installed: false, tags: 'photoshop фотошоп фото' },
+    { id: 'telegram', name: 'Telegram Desktop', replaces: 'Быстрый мессенджер', desc: 'Нативный клиент с Wayland, звонками и синхронизацией.', cat: 'internet', win: true, src: 'Arch Repo', icon: 'share', installed: true, tags: 'telegram чат' },
+    { id: 'vlc', name: 'VLC Медиаплеер', replaces: 'Вместо Windows Media / KMPlayer', desc: 'Воспроизводит любые видео и аудио форматы без кодеков.', cat: 'creative', win: true, src: 'Arch Repo', icon: 'volume', installed: true, tags: 'видео плеер media' },
+    { id: 'kdenlive', name: 'Kdenlive', replaces: 'Вместо Premiere Pro / Vegas', desc: 'Многодорожечный видеомонтаж с эффектами и цветокоррекцией.', cat: 'creative', win: true, src: 'Arch Repo', icon: 'play', installed: false, tags: 'premiere видео монтаж' },
+    { id: 'localsend', name: 'LocalSend', replaces: 'Вместо AirDrop / Quick Share', desc: 'Передача файлов на Nothing Phone, Android и Windows по Wi-Fi.', cat: 'internet', win: true, src: 'Flatpak', icon: 'share', installed: false, tags: 'airdrop файлы nothing' },
+    { id: 'vesktop', name: 'Discord (Vesktop)', replaces: 'Вместо Discord Windows', desc: 'Голосовой чат и стрим экрана со звуком в Wayland.', cat: 'internet', win: false, src: 'Flatpak', icon: 'browser', installed: false, tags: 'discord чат' },
+    { id: 'ark', name: 'Архиватор Ark', replaces: 'Вместо WinRAR / 7-Zip', desc: 'Работа с ZIP, RAR, 7Z и TAR архивами в один клик.', cat: 'dev', win: false, src: 'Arch Repo', icon: 'files', installed: true, tags: 'winrar 7zip архив' },
+    { id: 'code', name: 'VS Code (OSS)', replaces: 'Вместо Visual Studio Code', desc: 'Редактор кода с расширениями, Git и терминалом.', cat: 'dev', win: false, src: 'Arch Repo', icon: 'terminal', installed: false, tags: 'vscode код ide' },
+    { id: 'libreoffice', name: 'LibreOffice', replaces: 'Вместо Microsoft Office', desc: 'Бесплатный офисный пакет для документов, таблиц и PDF.', cat: 'office', win: false, src: 'Arch Repo', icon: 'files', installed: false, tags: 'office word' },
+];
+
+const PRESETS = {
+    classic: {
+        clock: { enabled: true, x: 488, y: 80 },
+        calendar: { enabled: true, x: 32, y: 68 },
+        connect: { enabled: true, x: 184, y: 68 },
+        media: { enabled: true, x: 32, y: 222 },
+        activity: { enabled: true, x: 32, y: 334 },
+        note: { enabled: false, x: 1054, y: 68 },
+    },
+    minimal: {
+        clock: { enabled: true, x: 488, y: 112 },
+        calendar: { enabled: true, x: 32, y: 68 },
+        connect: { enabled: false, x: 184, y: 68 },
+        media: { enabled: false, x: 32, y: 222 },
+        activity: { enabled: false, x: 32, y: 334 },
+        note: { enabled: false, x: 1054, y: 68 },
+    },
+    studio: {
+        clock: { enabled: true, x: 488, y: 74 },
+        calendar: { enabled: true, x: 32, y: 68 },
+        connect: { enabled: true, x: 184, y: 68 },
+        media: { enabled: true, x: 32, y: 222 },
+        activity: { enabled: true, x: 1022, y: 68 },
+        note: { enabled: true, x: 1054, y: 280 },
+    },
+};
+
+const state = {
+    theme: 'dark',
+    wallpaper: 'liquid',
+    accent: ACCENTS[0],
+    glassOpacity: 48,
+    blurPx: 26,
+    rounding: 22,
+    gaps: 12,
+    barStyle: 'island',
+    barAutohide: false,
+    dockVisible: true,
+    dockStyle: 'glass_pill',
+    dockAutohide: false,
+    widgetOpacity: 48,
+    widgetBlur: 24,
+    widgetRadius: 22,
+    widgetBorderOp: 26,
+    widgetSurface: 'glass',
+    agentEnabled: true,
+    agentSilentMode: true,
+    agentShowBarPill: false,
+    agentShowDockIcon: false,
+    agentAutoUnload: true,
+    clockFont: 'Doto',
+    editMode: false,
+    activeTab: 'appearance',
+    storeCat: 'windows',
+    storeQuery: '',
+    ecoTab: 'radar',
+    ecoPulse: 'pulse',
+    ecoMirror: true,
+    ecoEssential: true,
+    ecoClip: true,
+    ecoProx: true,
+    ecoMesh: true,
+    earAnc: 'anc_high',
+    earEq: 'balanced',
+    earLowLat: false,
+    earDual: true,
+    earInEar: true,
+    earBass: 3,
+    watchNotify: true,
+    mirrorActive: true,
+    mirrorScreenOff: false,
+    lanShareOn: true,
+    lanUpload: true,
+    lanPin: false,
+    cpuGov: 'schedutil',
+    swappiness: '100',
+    zramOn: true,
+    gamemodeOn: true,
+    ufwOn: true,
+    dnsPreset: 'cloudflare',
+    customWallpaperUrl: '',
+    customWallpaperName: '',
+    vpnConnected: true,
+    vpnMode: 'tun',
+    vpnSplitRu: true,
+    vpnBypassLan: true,
+    vpnKillSwitch: false,
+    vpnServer: 'fi',
+    aiMode: 'agent',
+    aiProvider: 'ollama',
+    aiModel: 'qwen2.5:3b',
+    aiAutonomy: 'smart',
+    aiSnapshot: null,
+    aiLog: [
+        {
+            role: 'user',
+            text: 'Сделай ледяной синий акцент, переключи верхний остров в раздельные пилюли с автоскрытием, а внизу включи панель как в Windows 11 и допиши виджет курса BTC.',
+        },
+        {
+            role: 'bot',
+            text: 'Готово! Выполнено локальной моделью qwen2.5:3b (~2 ГБ ОЗУ) через встроенный Nothing OS Agent. Перед правками сохранена точка отката snap_0125.',
+            badges: ['✓ set_theme (ice)', '✓ configure_bars (split + autohide)', '✓ configure_bars (windows_bar)', '✓ extend_os (btc_ticker.json)'],
+        },
+        {
+            role: 'user',
+            text: 'Отлично, а ещё добавь горячую клавишу Super+T для открытия списка задач Essential Space.',
+        },
+        {
+            role: 'bot',
+            text: 'Дописал правило в ~/.config/hypr/user-extensions.lua, проверил синтаксис и перезагрузил Hyprland. Можно откатить в любой момент одной кнопкой.',
+            badges: ['✓ extend_os (hypr_bind: SUPER+T)', '✓ hyprctl reload'],
+        },
+    ],
+    driverBundles: [
+        { id: 'cpu_amd', cat: 'ПРОЦЕССОР', name: 'Микрокод AMD (amd-ucode)', desc: 'Обновления стабильности Ryzen / EPYC', mb: 4, det: true, ess: true, on: true },
+        { id: 'gpu_nv', cat: 'GPU', name: 'NVIDIA Open + Wayland', desc: 'Ускорение GeForce RTX, Vulkan и egl-wayland', mb: 215, det: true, ess: true, on: true },
+        { id: 'wifi_fw', cat: 'СЕТЬ', name: 'Прошивки Wi-Fi 6E / LAN', desc: 'Intel AX, Realtek, MediaTek (linux-firmware)', mb: 340, det: true, ess: true, on: true },
+        { id: 'bt_ear', cat: 'BLUETOOTH', name: 'Bluetooth + Nothing Ear', desc: 'BlueZ + RFCOMM для наушников и CMF Watch', mb: 14, det: true, ess: false, on: true },
+        { id: 'audio', cat: 'АУДИО', name: 'PipeWire + SOF Firmware', desc: 'Низкая задержка звука и микрофоны ноутбука', mb: 26, det: true, ess: true, on: true },
+        { id: 'gpu_vm', cat: 'ВМ', name: 'VirtualBox / QEMU Guest', desc: 'Не обнаружено на физическом ПК — пропущено', mb: 18, det: false, ess: false, on: false },
+        { id: 'cups', cat: 'ПЕЧАТЬ', name: 'Принтеры и печать (CUPS)', desc: 'Можно не ставить, если не печатаете с ПК', mb: 42, det: false, ess: false, on: false },
+        { id: 'fprint', cat: 'БИОМЕТРИЯ', name: 'Сканер отпечатков (fprintd)', desc: 'Вход в ОС и sudo по отпечатку пальца', mb: 9, det: false, ess: false, on: false },
+    ],
+    vmTab: 'list',
+    vmTpl: 'win11',
+    builderTitle: 'КУРС И СЕРВЕР',
+    builderVal: 'ОНЛАЙН • 14 мс',
+    builderStyle: 'crimson',
+    builderSize: '2x1',
+    addedWidgets: ['nothing_weather', 'nothing_pomodoro'],
+    wifi: true,
+    bt: true,
+    volume: 72,
+    brightness: 85,
+    mic: 76,
+    deviceMode: 'auto',
+    detectedDevice: 'laptop',
+    gesturesEnabled: true,
+    gestureInvert: true,
+    gestureDistance: 300,
+    animStyle: 'mac_spring',
+    mouseAccel: 'flat',
+    mouseSens: 0,
+    powerProfile: 'bal',
+    lidAction: 'smart',
+    batteryLimit: 80,
+    scale: '100',
+    soundEnabled: false,
+    kbToggle: 'Alt + Shift',
+    playing: true,
+    widgets: JSON.parse(JSON.stringify(PRESETS.classic)),
+};
+
+const desktop = document.getElementById('desktop');
+const topbarWrap = document.getElementById('topbarWrap');
+const topbar = document.getElementById('topbar');
+const dockWrap = document.getElementById('dockWrap');
+const dockEl = document.getElementById('dockEl');
+const ccModal = document.getElementById('ccModal');
+const settingsModal = document.getElementById('settingsModal');
+const storeModal = document.getElementById('storeModal');
+const ecoModal = document.getElementById('ecoModal');
+const vpnModal = document.getElementById('vpnModal');
+const aiModal = document.getElementById('aiModal');
+const vmModal = document.getElementById('vmModal');
+const driversModal = document.getElementById('driversModal');
+const powerModal = document.getElementById('powerModal');
+const hubMain = document.getElementById('hubMain');
+const storeMain = document.getElementById('storeMain');
+const ecoMain = document.getElementById('ecoMain');
+const vpnSide = document.getElementById('vpnSide');
+const vpnMain = document.getElementById('vpnMain');
+const aiSide = document.getElementById('aiSide');
+const aiMain = document.getElementById('aiMain');
+const vmSide = document.getElementById('vmSide');
+const vmMain = document.getElementById('vmMain');
+const drvSide = document.getElementById('drvSide');
+const drvMain = document.getElementById('drvMain');
+
+function svgUrl(name, mode) {
+    return `assets/svg/${name}-${mode}.svg`;
+}
+
+function updateSvgIcons() {
+    const baseMode = state.theme === 'light' ? 'dark' : 'light';
+    const invMode = state.theme === 'light' ? 'light' : 'dark';
+    document.querySelectorAll('img[data-svg]').forEach(img => {
+        const name = img.getAttribute('data-svg');
+        if (img.hasAttribute('data-well')) {
+            img.src = svgUrl(name, baseMode);
+        } else if (img.hasAttribute('data-inv')) {
+            img.src = svgUrl(name, invMode);
+        } else {
+            img.src = svgUrl(name, baseMode);
+        }
+    });
+}
+
+function applyAll() {
+    document.body.classList.toggle('light', state.theme === 'light');
+    desktop.classList.toggle('edit-mode', state.editMode);
+    desktop.style.backgroundImage = state.wallpaper === 'custom' && state.customWallpaperUrl
+        ? `url('${state.customWallpaperUrl}')`
+        : `url('assets/nothing-${state.theme}-${state.wallpaper}.png')`;
+
+    const r = document.documentElement.style;
+    r.setProperty('--accent', state.accent.hex);
+    r.setProperty('--accent-rgb', state.accent.rgb);
+    r.setProperty('--glass-opacity', (state.glassOpacity / 100).toFixed(2));
+    r.setProperty('--blur-px', `${state.blurPx}px`);
+    r.setProperty('--radius', `${state.rounding}px`);
+    r.setProperty('--gaps', `${state.gaps}px`);
+    r.setProperty('--w-opacity', (state.widgetOpacity / 100).toFixed(2));
+    r.setProperty('--w-blur', `${state.widgetBlur}px`);
+    r.setProperty('--w-radius', `${state.widgetRadius}px`);
+    r.setProperty('--w-border-op', (state.widgetBorderOp / 100).toFixed(2));
+    r.setProperty('--clock-font', state.clockFont === 'Doto' ? "'Doto', monospace" : state.clockFont === 'Inter' ? "'Inter', sans-serif" : "'JetBrains Mono', monospace");
+
+    const showAgentBar = state.agentEnabled && state.agentShowBarPill && !state.agentSilentMode;
+    const showAgentDock = state.agentEnabled && state.agentShowDockIcon && !state.agentSilentMode;
+    document.getElementById('tbAgentBtn').style.display = showAgentBar ? 'inline-flex' : 'none';
+    document.getElementById('dockAi').style.display = showAgentDock ? 'grid' : 'none';
+
+    topbar.classList.remove('style-island', 'style-split', 'style-bar', 'style-minimal');
+    topbar.classList.add(`style-${state.barStyle}`);
+    topbarWrap.classList.toggle('bar-edge', state.barStyle === 'bar');
+    topbarWrap.classList.toggle('autohide', !!state.barAutohide);
+
+    dockEl.classList.remove('style-glass_pill', 'style-windows_bar', 'style-nothing_dots', 'style-compact_rail');
+    dockEl.classList.add(`style-${state.dockStyle}`);
+    dockWrap.classList.toggle('dock-edge', state.dockStyle === 'windows_bar');
+    dockWrap.classList.toggle('autohide', !!state.dockAutohide);
+    dockWrap.style.display = state.dockVisible ? 'flex' : 'none';
+
+    document.querySelectorAll('.widget').forEach(el => {
+        const wid = el.getAttribute('data-wid');
+        const cfg = state.widgets[wid];
+        if (!cfg) return;
+        el.style.display = cfg.enabled ? '' : 'none';
+        el.style.left = `${cfg.x}px`;
+        el.style.top = `${cfg.y}px`;
+        el.style.opacity = ((cfg.opacity ?? 100) / 100).toFixed(2);
+        el.classList.remove('surf-glass', 'surf-tinted', 'surf-dotmatrix', 'surf-minimal');
+        if (wid !== 'clock') el.classList.add(`surf-${state.widgetSurface}`);
+    });
+
+    document.getElementById('dockEdit').classList.toggle('active-btn', state.editMode);
+    document.getElementById('wWifiBtn').classList.toggle('on', state.wifi);
+    document.getElementById('wBtBtn').classList.toggle('on', state.bt);
+    document.getElementById('ccWifi').classList.toggle('on', state.wifi);
+    document.getElementById('ccBt').classList.toggle('on', state.bt);
+    document.getElementById('ccWifiSub').textContent = state.wifi ? 'Подключено' : 'Выкл';
+    document.getElementById('ccBtSub').textContent = state.bt ? 'Готов' : 'Выкл';
+
+    document.getElementById('volFill').style.height = `${state.volume}%`;
+    document.getElementById('volPct').textContent = `${state.volume}%`;
+    document.getElementById('tbVolVal').textContent = `${state.volume}`;
+
+    const eff = state.deviceMode === 'auto' ? state.detectedDevice : state.deviceMode;
+    const isLap = eff === 'laptop';
+    document.getElementById('tbBat').style.display = isLap ? 'flex' : 'none';
+    document.getElementById('tbCpu').style.display = isLap ? 'none' : 'flex';
+    document.getElementById('tbTemp').style.display = isLap ? 'none' : 'flex';
+    document.getElementById('actThirdLbl').textContent = isLap ? 'Питание' : 'Температура';
+    document.getElementById('actThirdVal').textContent = isLap ? '84% • Баланс' : '42°C • ПК';
+    document.getElementById('ccPowerTitle').textContent = isLap ? 'РЕЖИМ ПИТАНИЯ НОУТБУКА' : 'РЕЖИМ НАСТОЛЬНОГО ПК';
+    document.getElementById('ccEcoBtn').textContent = isLap ? 'Эко' : 'Тихий';
+    const secVal = isLap ? state.brightness : state.mic;
+    document.getElementById('briFill').style.height = `${secVal}%`;
+    document.getElementById('briPct').textContent = `${secVal}%`;
+    document.getElementById('briLbl').textContent = isLap ? 'ЯРК' : 'МИКР';
+    document.getElementById('briIcon').setAttribute('data-svg', isLap ? 'sun' : 'sliders');
+
+    updateSvgIcons();
+}
+
+function closeModals() {
+    ccModal.classList.remove('open');
+    settingsModal.classList.remove('open');
+    storeModal.classList.remove('open');
+    ecoModal.classList.remove('open');
+    vpnModal.classList.remove('open');
+    aiModal.classList.remove('open');
+    vmModal.classList.remove('open');
+    driversModal.classList.remove('open');
+    powerModal.classList.remove('open');
+}
+
+function openModal(el) {
+    closeModals();
+    el.classList.add('open');
+}
+
+function renderSettingsTab() {
+    document.querySelectorAll('[data-tab]').forEach(b => {
+        b.classList.toggle('active', b.getAttribute('data-tab') === state.activeTab);
+    });
+
+    const t = state.activeTab;
+    let html = '';
+
+    if (t === 'appearance') {
+        html = `
+        <div class="hub-top">
+            <div>
+                <div class="hub-title">Внешний вид и стекло</div>
+                <div class="hub-sub">Эффект macOS Liquid Glass, акценты, размытие Hyprland и оформление панелей</div>
+            </div>
+            <button class="hub-close" onclick="closeModals()">×</button>
+        </div>
+        <div class="hub-card">
+            <div class="w-kicker">ТЕМА И АКЦЕНТНЫЙ ЦВЕТ</div>
+            <div class="hub-row">
+                <button class="chip ${state.theme === 'dark' ? 'active' : ''}" style="flex:1" onclick="setTheme('dark')">Тёмная тема</button>
+                <button class="chip ${state.theme === 'light' ? 'active' : ''}" style="flex:1" onclick="setTheme('light')">Светлая тема</button>
+            </div>
+            <div class="swatch-row">
+                ${ACCENTS.map(a => `
+                    <button class="swatch ${state.accent.id === a.id ? 'active' : ''}" onclick="setAccent('${a.id}')">
+                        <span class="swatch-dot" style="background:${a.hex}"></span>${a.name}
+                    </button>
+                `).join('')}
+            </div>
+        </div>
+        <div class="hub-card">
+            <div class="w-kicker">ПАРАМЕТРЫ LIQUID GLASS (HYPRLAND KAWASE BLUR)</div>
+            <div class="slider-line">
+                <div class="slider-top"><span>Плотность стекла</span><span class="slider-val" id="valOp">${state.glassOpacity}%</span></div>
+                <input type="range" min="25" max="85" value="${state.glassOpacity}" oninput="state.glassOpacity=+this.value;document.getElementById('valOp').textContent=this.value+'%';applyAll()">
+            </div>
+            <div class="slider-line">
+                <div class="slider-top"><span>Сила размытия (Blur)</span><span class="slider-val" id="valBlur">${state.blurPx} px</span></div>
+                <input type="range" min="0" max="40" value="${state.blurPx}" oninput="state.blurPx=+this.value;document.getElementById('valBlur').textContent=this.value+' px';applyAll()">
+            </div>
+            <div class="slider-line">
+                <div class="slider-top"><span>Скругление карточек и окон</span><span class="slider-val" id="valRad">${state.rounding} px</span></div>
+                <input type="range" min="8" max="32" value="${state.rounding}" oninput="state.rounding=+this.value;document.getElementById('valRad').textContent=this.value+' px';applyAll()">
+            </div>
+        </div>
+        <div class="hub-card">
+            <div class="w-kicker">ПАНЕЛЬ, ДОК И ШРИФТ ЧАСОВ</div>
+            <div class="hub-row">
+                <button class="chip ${state.clockFont === 'Doto' ? 'active' : ''}" style="flex:1" onclick="state.clockFont='Doto';applyAll();renderSettingsTab()">Doto Матрица</button>
+                <button class="chip ${state.clockFont === 'Inter' ? 'active' : ''}" style="flex:1" onclick="state.clockFont='Inter';applyAll();renderSettingsTab()">Inter Гротеск</button>
+                <button class="chip ${state.clockFont === 'Mono' ? 'active' : ''}" style="flex:1" onclick="state.clockFont='Mono';applyAll();renderSettingsTab()">JetBrains Mono</button>
+            </div>
+            <div class="hub-row">
+                <button class="chip ${state.barStyle === 'island' ? 'active' : ''}" style="flex:1" onclick="state.barStyle='island';applyAll();renderSettingsTab()">Динамический остров</button>
+                <button class="chip ${state.barStyle === 'bar' ? 'active' : ''}" style="flex:1" onclick="state.barStyle='bar';applyAll();renderSettingsTab()">Стеклянная полоса</button>
+            </div>
+            <div class="hub-row">
+                <div><div class="hub-row-title">Нижний стеклянный док</div><div class="hub-row-sub">Плавающая панель быстрого запуска</div></div>
+                <div class="switch ${state.dockVisible ? 'on' : ''}" onclick="state.dockVisible=!state.dockVisible;applyAll();renderSettingsTab()"></div>
+            </div>
+        </div>`;
+    } else if (t === 'panels') {
+        const topStyles = [
+            ['island', 'Динамический остров', 'Единая стеклянная капсула', '<div class="mini-pill" style="width:68%"></div>'],
+            ['split', 'Раздельные пилюли', '3 независимых модуля', '<div style="display:flex;justify-content:space-between;width:100%;gap:4px"><div class="mini-pill" style="width:24%"></div><div class="mini-pill" style="width:28%"></div><div class="mini-pill" style="width:28%"></div></div>'],
+            ['bar', 'Сплошная macOS', 'Полоса от края до края', '<div style="position:absolute;top:0;left:0;right:0;height:13px;background:rgba(255,255,255,.26);border-bottom:1px solid rgba(255,255,255,.35)"></div>'],
+            ['minimal', 'Минимализм Dot', 'Чистая типографика Doto', '<div style="display:flex;justify-content:space-between;align-items:center;width:100%;padding:0 4px"><span class="mini-dot"></span><span style="font-family:Doto,monospace;font-size:11px;font-weight:900">14:28</span><span style="font-size:9px;opacity:.7">84%</span></div>'],
+        ];
+        const dockStyles = [
+            ['glass_pill', 'Пилюля macOS', 'Парящий Liquid Glass док', '<div class="mini-pill" style="width:66%;height:14px;border-radius:7px"></div>'],
+            ['windows_bar', 'Панель Win 11', 'Широкая нижняя панель', '<div style="position:absolute;bottom:0;left:0;right:0;height:14px;background:rgba(255,255,255,.26);border-top:1px solid rgba(255,255,255,.35);display:flex;align-items:center;justify-content:center;gap:4px"><span class="mini-dot"></span><span style="width:12px;height:4px;border-radius:4px;background:#fff;opacity:.7"></span></div>'],
+            ['nothing_dots', 'Точки Nothing', 'Круглые кнопки + матрица', '<div style="display:flex;gap:4px;padding:3px 8px;border-radius:999px;background:rgba(0,0,0,.7);border:1px solid rgba(255,255,255,.28)"><span class="mini-dot" style="background:#fff"></span><span class="mini-dot"></span><span class="mini-dot" style="background:#fff"></span><span class="mini-dot" style="background:#fff"></span></div>'],
+            ['compact_rail', 'Компактная', 'Узкая минималистичная рейка', '<div class="mini-pill" style="width:52%;height:9px;border-radius:5px"></div>'],
+        ];
+        html = `
+        <div class="hub-top">
+            <div>
+                <div class="hub-title">Панели, остров задач и автоскрытие</div>
+                <div class="hub-sub">Раздельные стили и независимое автоскрытие для верхнего острова и нижней панели задач</div>
+            </div>
+            <button class="hub-close" onclick="closeModals()">×</button>
+        </div>
+        <div class="hub-card">
+            <div class="w-kicker">ВЕРХНИЙ ОСТРОВ ЗАДАЧ (4 СТИЛЯ НА ВЫБОР)</div>
+            <div class="panel-style-grid">
+                ${topStyles.map(([id, nm, ds, prev]) => `
+                    <div class="panel-card ${state.barStyle === id ? 'active' : ''}" onclick="state.barStyle='${id}';applyAll();renderSettingsTab()">
+                        <div class="panel-mini">${prev}</div>
+                        <div>
+                            <div class="hub-row-title" style="font-size:12px">${nm}</div>
+                            <div class="hub-row-sub" style="font-size:10.5px">${ds}</div>
+                        </div>
+                    </div>
+                `).join('')}
+            </div>
+            <div class="hub-row" style="margin-top:4px">
+                <div>
+                    <div class="hub-row-title">Автоскрытие верхнего острова задач</div>
+                    <div class="hub-row-sub">Скрывается отдельно от дока • появляется при наведении к верхнему краю (или Super + Shift + B)</div>
+                </div>
+                <div class="switch ${state.barAutohide ? 'on' : ''}" onclick="state.barAutohide=!state.barAutohide;applyAll();renderSettingsTab()"></div>
+            </div>
+        </div>
+        <div class="hub-card">
+            <div class="w-kicker">НИЖНЯЯ ПАНЕЛЬ ЗАДАЧ / ДОК (4 СТИЛЯ НА ВЫБОР)</div>
+            <div class="panel-style-grid">
+                ${dockStyles.map(([id, nm, ds, prev]) => `
+                    <div class="panel-card ${state.dockStyle === id ? 'active' : ''}" onclick="state.dockStyle='${id}';applyAll();renderSettingsTab()">
+                        <div class="panel-mini">${prev}</div>
+                        <div>
+                            <div class="hub-row-title" style="font-size:12px">${nm}</div>
+                            <div class="hub-row-sub" style="font-size:10.5px">${ds}</div>
+                        </div>
+                    </div>
+                `).join('')}
+            </div>
+            <div class="hub-row" style="margin-top:4px">
+                <div>
+                    <div class="hub-row-title">Автоскрытие нижней панели задач</div>
+                    <div class="hub-row-sub">Работает независимо от верхнего острова • выезжает с пружинной анимацией у нижнего края</div>
+                </div>
+                <div class="switch ${state.dockAutohide ? 'on' : ''}" onclick="state.dockAutohide=!state.dockAutohide;applyAll();renderSettingsTab()"></div>
+            </div>
+            <div class="hub-row">
+                <div>
+                    <div class="hub-row-title">Отображать нижнюю панель задач</div>
+                    <div class="hub-row-sub">Полное включение или отключение дока на рабочем столе</div>
+                </div>
+                <div class="switch ${state.dockVisible ? 'on' : ''}" onclick="state.dockVisible=!state.dockVisible;applyAll();renderSettingsTab()"></div>
+            </div>
+        </div>`;
+    } else if (t === 'wallpapers') {
+        html = `
+        <div class="hub-top">
+            <div>
+                <div class="hub-title">Обои 4K и своё изображение</div>
+                <div class="hub-sub">Восемь фирменных коллекций + загрузка любого вашего фото (PNG / JPG / WebP)</div>
+            </div>
+            <button class="hub-close" onclick="closeModals()">×</button>
+        </div>
+        <div class="hub-card" style="padding:11px 15px">
+            <div class="hub-row">
+                <div>
+                    <div class="hub-row-title">${state.customWallpaperName ? 'Своё фото: ' + state.customWallpaperName : 'Своё изображение на рабочий стол'}</div>
+                    <div class="hub-row-sub">Поддерживаются PNG, JPG, WebP — применяется на рабочий стол и экран блокировки</div>
+                </div>
+                <label class="chip active" style="cursor:pointer">
+                    Выбрать своё фото...
+                    <input type="file" accept="image/*" style="display:none" onchange="handleCustomWall(event)">
+                </label>
+            </div>
+        </div>
+        <div class="wall-grid">
+            ${WALLPAPERS.map(w => `
+                <div class="wall-card ${state.wallpaper === w.id ? 'active' : ''}" onclick="state.wallpaper='${w.id}';applyAll();renderSettingsTab()">
+                    <img class="wall-thumb" src="assets/nothing-${state.theme}-${w.id}.png" alt="">
+                    <div class="wall-meta">
+                        <div class="wall-title">${w.name}</div>
+                        <div class="wall-desc">${w.desc}</div>
+                    </div>
+                </div>
+            `).join('')}
+        </div>`;
+    } else if (t === 'widgets') {
+        const names = [
+            ['clock', 'Часы на рабочем столе', 'Крупные точечные часы и дата'],
+            ['calendar', 'Календарь', 'Месяц, число и день недели'],
+            ['connect', 'Подключение', 'Быстрые кнопки Wi-Fi и Bluetooth'],
+            ['media', 'Медиаплеер', 'Обложка альбома и управление треком'],
+            ['activity', 'Активность системы', 'Процессор, ОЗУ и заряд батареи'],
+            ['note', 'Быстрая заметка', 'Свободная стеклянная карточка'],
+        ];
+        html = `
+        <div class="hub-top">
+            <div>
+                <div class="hub-title">Рабочий стол и настройки виджетов</div>
+                <div class="hub-sub">Прозрачность, размытие, подложка, скругление, личная прозрачность каждой карточки и сетка</div>
+            </div>
+            <button class="hub-close" onclick="closeModals()">×</button>
+        </div>
+        <div class="hub-card" style="padding:12px 15px;gap:8px">
+            <div class="w-kicker">ПРОЗРАЧНОСТЬ И СТИЛЬ ПОДЛОЖКИ ВИДЖЕТОВ</div>
+            <div class="hub-row">
+                ${[['glass', 'Жидкое стекло'], ['tinted', 'Тёмная вуаль'], ['dotmatrix', 'Dot-Matrix'], ['minimal', 'Без подложки']].map(([sid, slbl]) => `
+                    <button class="chip ${state.widgetSurface === sid ? 'active' : ''}" style="flex:1;white-space:nowrap" onclick="state.widgetSurface='${sid}';applyAll();renderSettingsTab()">${slbl}</button>
+                `).join('')}
+            </div>
+            <div class="adapt-grid" style="gap:10px">
+                <div class="slider-line">
+                    <div class="slider-top"><span>Прозрачность фона</span><span class="slider-val" id="wOpVal">${state.widgetOpacity}%</span></div>
+                    <input type="range" min="0" max="95" value="${state.widgetOpacity}" oninput="state.widgetOpacity=+this.value;document.getElementById('wOpVal').textContent=this.value+'%';applyAll()">
+                </div>
+                <div class="slider-line">
+                    <div class="slider-top"><span>Размытие стекла</span><span class="slider-val" id="wBlVal">${state.widgetBlur} px</span></div>
+                    <input type="range" min="0" max="36" value="${state.widgetBlur}" oninput="state.widgetBlur=+this.value;document.getElementById('wBlVal').textContent=this.value+' px';applyAll()">
+                </div>
+                <div class="slider-line">
+                    <div class="slider-top"><span>Скругление углов</span><span class="slider-val" id="wRdVal">${state.widgetRadius} px</span></div>
+                    <input type="range" min="8" max="34" value="${state.widgetRadius}" oninput="state.widgetRadius=+this.value;document.getElementById('wRdVal').textContent=this.value+' px';applyAll()">
+                </div>
+                <div class="slider-line">
+                    <div class="slider-top"><span>Яркость рамки</span><span class="slider-val" id="wBrVal">${state.widgetBorderOp}%</span></div>
+                    <input type="range" min="0" max="60" value="${state.widgetBorderOp}" oninput="state.widgetBorderOp=+this.value;document.getElementById('wBrVal').textContent=this.value+'%';applyAll()">
+                </div>
+            </div>
+        </div>
+        <div class="hub-card" style="padding:11px 15px">
+            <div class="hub-row">
+                <button class="chip" style="flex:1" onclick="applyPreset('classic')">Классика</button>
+                <button class="chip" style="flex:1" onclick="applyPreset('minimal')">Минимализм</button>
+                <button class="chip" style="flex:1" onclick="applyPreset('studio')">Ноутбук Про</button>
+                <button class="chip active" style="white-space:nowrap" onclick="enterEditMode()">Переместить на экране</button>
+            </div>
+        </div>
+        <div class="hub-card" style="padding:11px 15px;gap:8px">
+            <div class="w-kicker">ВИДИМОСТЬ И ЛИЧНАЯ ПРОЗРАЧНОСТЬ КАЖДОГО ВИДЖЕТА</div>
+            ${names.map(([id, title, sub]) => {
+                const wop = state.widgets[id].opacity ?? 100;
+                return `
+                <div class="hub-row">
+                    <div><div class="hub-row-title" style="font-size:12.5px">${title}</div><div class="hub-row-sub" style="font-size:10.5px">${sub}</div></div>
+                    <div style="display:flex;align-items:center;gap:10px">
+                        <input class="w-mini-range" type="range" min="20" max="100" step="5" value="${wop}" oninput="state.widgets['${id}'].opacity=+this.value;document.getElementById('wo_${id}').textContent=this.value+'%';applyAll()">
+                        <span class="kbd" id="wo_${id}" style="min-width:42px;text-align:center">${wop}%</span>
+                        <div class="switch ${state.widgets[id].enabled ? 'on' : ''}" onclick="state.widgets['${id}'].enabled=!state.widgets['${id}'].enabled;applyAll();renderSettingsTab()"></div>
+                    </div>
+                </div>`;
+            }).join('')}
+        </div>`;
+    } else if (t === 'device') {
+        const eff = state.deviceMode === 'auto' ? state.detectedDevice : state.deviceMode;
+        const isLap = eff === 'laptop';
+        const detName = state.detectedDevice === 'laptop' ? 'Ноутбук' : 'Настольный ПК';
+        html = `
+        <div class="hub-top">
+            <div>
+                <div class="hub-title">Устройство и жесты</div>
+                <div class="hub-sub">Автоопределение: ${detName} • Активный профиль: ${isLap ? 'Ноутбук (жесты macOS)' : 'Настольный ПК'}</div>
+            </div>
+            <button class="hub-close" onclick="closeModals()">×</button>
+        </div>
+        <div class="hub-card">
+            <div class="w-kicker">АВТООПРЕДЕЛЕНИЕ ФОРМ-ФАКТОРА (NOTHING-HW-DETECT)</div>
+            <div class="hub-row">
+                <button class="chip ${state.deviceMode === 'auto' ? 'active' : ''}" style="flex:1" onclick="setDeviceMode('auto')">Авто (${detName})</button>
+                <button class="chip ${state.deviceMode === 'laptop' ? 'active' : ''}" style="flex:1" onclick="setDeviceMode('laptop')">Ноутбук</button>
+                <button class="chip ${state.deviceMode === 'desktop' ? 'active' : ''}" style="flex:1" onclick="setDeviceMode('desktop')">Настольный ПК</button>
+            </div>
+            <div class="sensor-strip">
+                ${isLap
+                    ? '<span class="sensor-pill">DMI: Notebook (10)</span><span class="sensor-pill">Батарея: BAT0</span><span class="sensor-pill">Тачпад: libinput</span><span class="sensor-pill">Крышка: LID0</span><span class="sensor-pill">Подсветка: eDP-1</span>'
+                    : '<span class="sensor-pill">DMI: Desktop Tower (7)</span><span class="sensor-pill">Батарея: нет</span><span class="sensor-pill">Мышь: Flat DPI</span><span class="sensor-pill">Питание: Турбо</span><span class="sensor-pill">Waybar: CPU + °C</span>'
+                }
+            </div>
+        </div>
+        <div class="hub-card">
+            <div class="w-kicker">ФИЗИКА И ПЛАВНОСТЬ АНИМАЦИЙ HYPRLAND</div>
+            <div class="hub-row">
+                <button class="chip ${state.animStyle === 'mac_spring' ? 'active' : ''}" style="flex:1" onclick="state.animStyle='mac_spring';renderSettingsTab()">Пружины macOS</button>
+                <button class="chip ${state.animStyle === 'snappy' ? 'active' : ''}" style="flex:1" onclick="state.animStyle='snappy';renderSettingsTab()">Быстрые</button>
+                <button class="chip ${state.animStyle === 'minimal' ? 'active' : ''}" style="flex:1" onclick="state.animStyle='minimal';renderSettingsTab()">Минимум</button>
+            </div>
+        </div>
+        ${isLap ? `
+        <div class="hub-card">
+            <div class="hub-row">
+                <div class="w-kicker">ЖЕСТЫ ТАЧПАДА КАК НА MACOS (1:1 ПРУЖИННЫЙ ОТКЛИК)</div>
+                <div style="display:flex;align-items:center;gap:8px">
+                    <span style="font-size:11px;color:var(--dim)">Инверсия</span>
+                    <div class="switch ${state.gestureInvert ? 'on' : ''}" onclick="state.gestureInvert=!state.gestureInvert;renderSettingsTab()"></div>
+                    <span style="font-size:11px;color:var(--dim);margin-left:4px">Жесты</span>
+                    <div class="switch ${state.gesturesEnabled ? 'on' : ''}" onclick="state.gesturesEnabled=!state.gesturesEnabled;renderSettingsTab()"></div>
+                </div>
+            </div>
+            <div class="gesture-grid">
+                <div class="gesture-tile" onclick="demoWorkspaceSlide()">
+                    <span class="gesture-badge">3 пальца ◀ ▶</span>
+                    <span class="gesture-name">Рабочие столы</span>
+                    <span class="gesture-sub">Плавный 1:1 свайп</span>
+                </div>
+                <div class="gesture-tile">
+                    <span class="gesture-badge">3 пальца ▲</span>
+                    <span class="gesture-name">Обзор окон</span>
+                    <span class="gesture-sub">Mission Control</span>
+                </div>
+                <div class="gesture-tile">
+                    <span class="gesture-badge">3 пальца ▼</span>
+                    <span class="gesture-name">Плавающее окно</span>
+                    <span class="gesture-sub">Exposé / плитка</span>
+                </div>
+                <div class="gesture-tile">
+                    <span class="gesture-badge">4 пальца ◀ ▶</span>
+                    <span class="gesture-name">Перенос окна</span>
+                    <span class="gesture-sub">На соседний стол</span>
+                </div>
+                <div class="gesture-tile" onclick="openModal(ccModal)">
+                    <span class="gesture-badge">4 пальца ▲ / ▼</span>
+                    <span class="gesture-name">Центр / Уведомл.</span>
+                    <span class="gesture-sub">Быстрый вызов</span>
+                </div>
+                <div class="gesture-tile">
+                    <span class="gesture-badge">4 пальца »« / «»</span>
+                    <span class="gesture-name">Launchpad / Экран</span>
+                    <span class="gesture-sub">Сведение / развед.</span>
+                </div>
+            </div>
+            <div class="slider-line">
+                <div class="slider-top"><span>Дистанция свайпа (чувствительность)</span><span class="slider-val" id="gDist">${state.gestureDistance} px</span></div>
+                <input type="range" min="180" max="460" step="10" value="${state.gestureDistance}" oninput="state.gestureDistance=+this.value;document.getElementById('gDist').textContent=this.value+' px'">
+            </div>
+            <div class="hub-row">
+                <button class="chip ${state.lidAction === 'smart' ? 'active' : ''}" style="flex:1" onclick="state.lidAction='smart';renderSettingsTab()">Крышка: Clamshell</button>
+                <button class="chip ${state.lidAction === 'suspend' ? 'active' : ''}" style="flex:1" onclick="state.lidAction='suspend';renderSettingsTab()">Крышка: Сон</button>
+                <button class="chip ${state.lidAction === 'ignore' ? 'active' : ''}" style="flex:1" onclick="state.lidAction='ignore';renderSettingsTab()">Крышка: Игнор</button>
+            </div>
+        </div>
+        ` : `
+        <div class="hub-card">
+            <div class="w-kicker">НАСТРОЙКА МЫШИ И ПРОИЗВОДИТЕЛЬНОСТИ ПК</div>
+            <div class="hub-row">
+                <button class="chip ${state.mouseAccel === 'flat' ? 'active' : ''}" style="flex:1" onclick="state.mouseAccel='flat';renderSettingsTab()">Без ускорения (Flat)</button>
+                <button class="chip ${state.mouseAccel === 'adaptive' ? 'active' : ''}" style="flex:1" onclick="state.mouseAccel='adaptive';renderSettingsTab()">Адаптивное ускорение</button>
+            </div>
+            <div class="slider-line">
+                <div class="slider-top"><span>Чувствительность мыши</span><span class="slider-val" id="mSens">${state.mouseSens > 0 ? '+' : ''}${state.mouseSens}%</span></div>
+                <input type="range" min="-80" max="80" step="5" value="${state.mouseSens}" oninput="state.mouseSens=+this.value;document.getElementById('mSens').textContent=(this.value>0?'+':'')+this.value+'%'">
+            </div>
+            <div class="adapt-grid">
+                <div class="adapt-item"><div class="hub-row-title">Панель Waybar</div><div class="hub-row-sub">CPU и температура °C вместо батареи</div></div>
+                <div class="adapt-item"><div class="hub-row-title">Центр управления</div><div class="hub-row-sub">Слайдер микрофона вместо подсветки</div></div>
+                <div class="adapt-item"><div class="hub-row-title">Питание ПК</div><div class="hub-row-sub">Профиль Турбо активен автоматически</div></div>
+                <div class="adapt-item"><div class="hub-row-title">Простой hypridle</div><div class="hub-row-sub">Без принудительного засыпания системы</div></div>
+            </div>
+        </div>
+        `}`;
+    } else if (t === 'display') {
+        html = `
+        <div class="hub-top">
+            <div>
+                <div class="hub-title">Дисплей и звук</div>
+                <div class="hub-sub">Масштабирование HiDPI, яркость, громкость PipeWire и режим полной тишины</div>
+            </div>
+            <button class="hub-close" onclick="closeModals()">×</button>
+        </div>
+        <div class="hub-card">
+            <div class="w-kicker">МАСШТАБ ЭКРАНА</div>
+            <div class="hub-row">
+                ${['100', '125', '150', '200'].map(s => `<button class="chip ${state.scale === s ? 'active' : ''}" style="flex:1" onclick="state.scale='${s}';renderSettingsTab()">${s}%</button>`).join('')}
+            </div>
+        </div>
+        <div class="hub-card">
+            <div class="w-kicker">ЗВУК И ЯРКОСТЬ</div>
+            <div class="slider-line">
+                <div class="slider-top"><span>Громкость PipeWire</span><span class="slider-val" id="sVol">${state.volume}%</span></div>
+                <input type="range" min="0" max="100" value="${state.volume}" oninput="state.volume=+this.value;document.getElementById('sVol').textContent=this.value+'%';applyAll()">
+            </div>
+            <div class="slider-line">
+                <div class="slider-top"><span>Яркость экрана</span><span class="slider-val" id="sBri">${state.brightness}%</span></div>
+                <input type="range" min="10" max="100" value="${state.brightness}" oninput="state.brightness=+this.value;document.getElementById('sBri').textContent=this.value+'%';applyAll()">
+            </div>
+            <div class="hub-row">
+                <div><div class="hub-row-title">Тактильные звуки интерфейса</div><div class="hub-row-sub">По умолчанию выключены — полная тишина без писка спикера</div></div>
+                <div class="switch ${state.soundEnabled ? 'on' : ''}" onclick="state.soundEnabled=!state.soundEnabled;renderSettingsTab()"></div>
+            </div>
+        </div>`;
+    } else if (t === 'tuning') {
+        html = `
+        <div class="hub-top">
+            <div>
+                <div class="hub-title">Тюнинг Linux и безопасность</div>
+                <div class="hub-sub">Тонкие настройки ядра, ZRAM zstd, DNS, фаервола UFW, снимков Timeshift и Arch</div>
+            </div>
+            <button class="hub-close" onclick="closeModals()">×</button>
+        </div>
+        <div class="hub-card">
+            <div class="w-kicker">ЯДРО, ПЛАНИРОВЩИК CPU И ПАМЯТЬ ZRAM</div>
+            <div class="hub-row">
+                ${[['schedutil', 'CPU: Умный (schedutil)'], ['performance', 'CPU: Максимум'], ['powersave', 'CPU: Тихий']].map(([id, lbl]) => `
+                    <button class="chip ${state.cpuGov === id ? 'active' : ''}" style="flex:1" onclick="state.cpuGov='${id}';renderSettingsTab()">${lbl}</button>
+                `).join('')}
+            </div>
+            <div class="hub-row">
+                ${[['10', 'Swappiness 10 (ПК 16+ ГБ)'], ['60', 'Swappiness 60 (Баланс)'], ['100', 'Swappiness 100 (ZRAM zstd)']].map(([id, lbl]) => `
+                    <button class="chip ${state.swappiness === id ? 'active' : ''}" style="flex:1" onclick="state.swappiness='${id}';renderSettingsTab()">${lbl}</button>
+                `).join('')}
+            </div>
+            <div class="hub-row">
+                <div><div class="hub-row-title">ZRAM сжатая ОЗУ (zstd 8 ГБ) + GameMode</div><div class="hub-row-sub">Ускоряет многозадачность и повышает FPS в играх Steam Proton</div></div>
+                <div style="display:flex;gap:10px;align-items:center">
+                    <span class="kbd">ZRAM ВКЛ</span>
+                    <div class="switch ${state.gamemodeOn ? 'on' : ''}" onclick="state.gamemodeOn=!state.gamemodeOn;renderSettingsTab()"></div>
+                </div>
+            </div>
+        </div>
+        <div class="hub-card">
+            <div class="w-kicker">БРАНДМАУЭР UFW И ПРИВАТНЫЙ DNS</div>
+            <div class="hub-row">
+                <div><div class="hub-row-title">Фаервол UFW с автоправилами Nothing Ecosystem</div><div class="hub-row-sub">Блокирует лишние порты, оставляя открытыми KDE Connect, Mesh и LAN Share</div></div>
+                <div class="switch ${state.ufwOn ? 'on' : ''}" onclick="state.ufwOn=!state.ufwOn;renderSettingsTab()"></div>
+            </div>
+            <div class="hub-row">
+                ${[['auto', 'Авто DHCP'], ['cloudflare', '1.1.1.1 Cloudflare'], ['quad9', '9.9.9.9 Quad9'], ['adguard', 'AdGuard DNS']].map(([id, lbl]) => `
+                    <button class="chip ${state.dnsPreset === id ? 'active' : ''}" style="flex:1" onclick="state.dnsPreset='${id}';renderSettingsTab()">${lbl}</button>
+                `).join('')}
+            </div>
+        </div>
+        <div class="hub-card">
+            <div class="w-kicker">СНИМКИ СИСТЕМЫ И ОБСЛУЖИВАНИЕ ARCH LINUX</div>
+            <div class="adapt-grid">
+                <button class="chip active" style="padding:10px 12px">Создать снимок Timeshift (откат ОС)</button>
+                <button class="chip" style="padding:10px 12px">Обновить зеркала и систему (pacman -Syu)</button>
+                <button class="chip" style="padding:10px 12px">Очистить кэш и осиротевшие пакеты</button>
+                <button class="chip" style="padding:10px 12px">Редактировать конфиг hyprland.lua</button>
+            </div>
+        </div>`;
+    } else if (t === 'network') {
+        html = `
+        <div class="hub-top">
+            <div>
+                <div class="hub-title">Сеть и Bluetooth</div>
+                <div class="hub-sub">Беспроводные подключения NetworkManager + iwd и BlueZ</div>
+            </div>
+            <button class="hub-close" onclick="closeModals()">×</button>
+        </div>
+        <div class="hub-card">
+            <div class="hub-row">
+                <div><div class="hub-row-title">Wi-Fi</div><div class="hub-row-sub">${state.wifi ? 'Подключено: Nothing_5G (Wi-Fi 6)' : 'Выключено'}</div></div>
+                <div class="switch ${state.wifi ? 'on' : ''}" onclick="state.wifi=!state.wifi;applyAll();renderSettingsTab()"></div>
+            </div>
+            <div class="hub-row">
+                <div><div class="hub-row-title">Bluetooth</div><div class="hub-row-sub">${state.bt ? 'Готов к подключению • Nothing Ear (2)' : 'Выключено'}</div></div>
+                <div class="switch ${state.bt ? 'on' : ''}" onclick="state.bt=!state.bt;applyAll();renderSettingsTab()"></div>
+            </div>
+        </div>`;
+    } else {
+        const keys = [
+            ['Super + ,', 'Настройки NothingArch'],
+            ['Super + Shift + D', 'Перемещение виджетов'],
+            ['Super + A', 'Центр управления'],
+            ['Super + Space', 'Поиск приложений'],
+            ['Super + Shift + T', 'Сменить тему'],
+            ['Super + Shift + W', 'Сменить обои 4K'],
+            ['Super + L', 'Блокировка экрана'],
+            ['Super + Shift + E', 'Меню питания'],
+        ];
+        html = `
+        <div class="hub-top">
+            <div>
+                <div class="hub-title">Система и невидимый ИИ-агент</div>
+                <div class="hub-sub">Агент встроен в ядро ОС, но полностью скрыт от глаз, если вы его не вызываете</div>
+            </div>
+            <button class="hub-close" onclick="closeModals()">×</button>
+        </div>
+        <div class="hub-card" style="gap:9px">
+            <div class="hub-row">
+                <div class="w-kicker">ВСТРОЕННЫЙ NOTHING OS AGENT • НЕЗАМЕТНЫЙ РЕЖИМ</div>
+                <button class="chip active" style="padding:4px 11px;font-size:11px;white-space:nowrap" onclick="openModal(aiModal);renderAi()">Вызвать агента (Super+Shift+A)</button>
+            </div>
+            <div class="hub-row">
+                <div><div class="hub-row-title">Включить ядро Nothing OS Agent</div><div class="hub-row-sub">0% CPU в простое • можно полностью отключить, если ИИ не нужен</div></div>
+                <div class="switch ${state.agentEnabled ? 'on' : ''}" onclick="state.agentEnabled=!state.agentEnabled;applyAll();renderSettingsTab()"></div>
+            </div>
+            <div class="hub-row">
+                <div><div class="hub-row-title">Незаметный режим («Не отвлекать»)</div><div class="hub-row-sub">Убирает все значки и кнопки ИИ с рабочего стола — работает только по Super + Shift + A</div></div>
+                <div class="switch ${state.agentSilentMode ? 'on' : ''}" onclick="state.agentSilentMode=!state.agentSilentMode;applyAll();renderSettingsTab()"></div>
+            </div>
+            <div class="hub-row">
+                <div><div class="hub-row-title">Кнопка «✦ ИИ» в верхнем острове</div><div class="hub-row-sub">По умолчанию выключена — включайте только если нужен постоянный ярлык</div></div>
+                <div class="switch ${state.agentShowBarPill && !state.agentSilentMode ? 'on' : ''}" onclick="state.agentSilentMode=false;state.agentShowBarPill=!state.agentShowBarPill;applyAll();renderSettingsTab()"></div>
+            </div>
+            <div class="hub-row">
+                <div><div class="hub-row-title">Значок ИИ в нижнем доке + автовыгрузка ОЗУ</div><div class="hub-row-sub">Модель автоматически выгружается из памяти через 5 мин бездействия</div></div>
+                <div style="display:flex;align-items:center;gap:10px">
+                    <span class="kbd">ОЗУ: 0 МБ</span>
+                    <div class="switch ${state.agentShowDockIcon && !state.agentSilentMode ? 'on' : ''}" onclick="state.agentSilentMode=false;state.agentShowDockIcon=!state.agentShowDockIcon;applyAll();renderSettingsTab()"></div>
+                </div>
+            </div>
+        </div>
+        <div class="hub-card">
+            <div class="w-kicker">ЯЗЫК И РАСКЛАДКА (US / RU)</div>
+            <div class="hub-row">
+                <button class="chip active" style="flex:1;white-space:nowrap">Русский (RU)</button>
+                <button class="chip" style="flex:1;white-space:nowrap">English (EN)</button>
+                ${['Alt + Shift', 'Super + Space'].map(k => `<button class="chip ${state.kbToggle === k ? 'active' : ''}" style="flex:1;white-space:nowrap" onclick="state.kbToggle='${k}';renderSettingsTab()">${k}</button>`).join('')}
+            </div>
+        </div>
+        <div class="hub-card">
+            <div class="w-kicker">КЛЮЧЕВЫЕ ГОРЯЧИЕ КЛАВИШИ</div>
+            <div class="key-grid">
+                ${[['Super + Shift + A', 'Вызвать ИИ-агента'], ['Super + Shift + B', 'Скрыть верхний остров'], ['Super + Shift + D', 'Перемещение виджетов'], ['Super + ,', 'Настройки NothingArch']].map(([k, d]) => `<div class="key-item"><span>${d}</span><span class="kbd">${k}</span></div>`).join('')}
+            </div>
+        </div>`;
+    }
+
+    hubMain.innerHTML = html;
+}
+
+const NOTHING_WIDGET_PACK = [
+    { id: 'nothing_weather', title: 'Погода Nothing OS', sub: 'Точечная пилюля / Карточка', preview: '+12°', style: 'glass', icon: 'weather', vars: ['Пилюля 1×1', 'Карточка 2×1'] },
+    { id: 'nothing_analog_clock', title: 'Аналоговые часы', sub: 'Классический циферблат / Радар', preview: '14:28', style: 'dotmatrix', icon: 'clock', vars: ['Циферблат', 'Радар'] },
+    { id: 'nothing_pomodoro', title: 'Фокус / Помодоро', sub: 'Красный таймер Nothing', preview: '25:00', style: 'crimson', icon: 'timer', vars: ['Красный', 'Стекло'] },
+    { id: 'nothing_pedometer', title: 'Шагомер CMF', sub: 'Кольцо активности и цель дня', preview: '7 420', style: 'glass', icon: 'watch', vars: ['Кольцо', 'Полоса'] },
+    { id: 'nothing_world_clock', title: 'Мировые часы Doto', sub: 'Москва • Лондон • Токио', preview: 'МСК / ЛОН', style: 'dotmatrix', icon: 'clock', vars: ['2 города', '3 города'] },
+    { id: 'nothing_eco_battery', title: 'Заряд экосистемы', sub: 'Phone 86% • Ear 94% • Watch', preview: '3 УСТР.', style: 'inverted', icon: 'ecosystem', vars: ['Строка', 'С кейсом'] },
+];
+
+function handleCustomWall(ev) {
+    const f = ev.target.files && ev.target.files[0];
+    if (!f) return;
+    state.customWallpaperUrl = URL.createObjectURL(f);
+    state.customWallpaperName = f.name;
+    state.wallpaper = 'custom';
+    applyAll();
+    renderSettingsTab();
+}
+
+function renderStore() {
+    document.querySelectorAll('[data-scat]').forEach(b => b.classList.toggle('active', b.getAttribute('data-scat') === state.storeCat));
+    const mode = state.theme === 'light' ? 'dark' : 'light';
+
+    if (state.storeCat === 'widgets' && !state.storeQuery.trim()) {
+        storeMain.innerHTML = `
+            <div class="hub-top">
+                <div>
+                    <div class="hub-title">Виджеты Nothing OS и вариации</div>
+                    <div class="hub-sub">Все фирменные виджеты с переключением стилей + открытый SDK для сторонних приложений</div>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center;flex-shrink:0">
+                    <button class="chip active" style="white-space:nowrap" onclick="state.storeCat='builder';renderStore()">+ Создать свой</button>
+                    <button class="hub-close" onclick="closeModals()">×</button>
+                </div>
+            </div>
+            <div class="store-grid">
+                ${NOTHING_WIDGET_PACK.map(w => {
+                    const added = state.addedWidgets.includes(w.id);
+                    return `
+                    <div class="store-card">
+                        <div class="store-head" style="justify-content:space-between">
+                            <div style="display:flex;align-items:center;gap:10px">
+                                <div class="store-ico"><img src="${svgUrl(w.icon, mode)}" alt=""></div>
+                                <div>
+                                    <div class="hub-row-title">${w.title}</div>
+                                    <div class="hub-row-sub">${w.sub}</div>
+                                </div>
+                            </div>
+                            <span class="w-prev-chip ${w.style}">${w.preview}</span>
+                        </div>
+                        <div class="store-foot" style="gap:6px;margin-top:4px">
+                            <div style="display:flex;gap:6px">
+                                ${w.vars.map((v, i) => `<span class="sensor-pill" style="${i === 0 ? 'border-color:var(--accent);color:var(--fg)' : ''}">${v}</span>`).join('')}
+                            </div>
+                            <button class="chip ${added ? '' : 'active'}" onclick="toggleNothingWidget('${w.id}')">${added ? 'На столе ✓' : 'Добавить'}</button>
+                        </div>
+                    </div>`;
+                }).join('')}
+            </div>`;
+        return;
+    }
+
+    if (state.storeCat === 'builder' && !state.storeQuery.trim()) {
+        storeMain.innerHTML = `
+            <div class="hub-top">
+                <div>
+                    <div class="hub-title">Конструктор виджетов и SDK</div>
+                    <div class="hub-sub">Создайте свой виджет за 10 секунд или подключайте виджеты из любых Linux-приложений</div>
+                </div>
+                <button class="hub-close" onclick="closeModals()">×</button>
+            </div>
+            <div class="hub-card">
+                <div class="w-kicker">ЖИВОЕ ПРЕВЬЮ ВАШЕГО ВИДЖЕТА</div>
+                <div class="hub-row">
+                    <div style="padding:14px 18px;border-radius:18px;min-width:260px;background:${state.builderStyle === 'crimson' ? 'var(--accent)' : state.builderStyle === 'inverted' ? '#ffffff' : 'var(--glass-card-hi)'};color:${state.builderStyle === 'inverted' ? '#0d0f14' : '#ffffff'};border:1px solid var(--border-rim)">
+                        <div style="font-size:10px;font-weight:800;letter-spacing:1.4px;opacity:0.8">${state.builderTitle}</div>
+                        <div style="font-family:'Doto',monospace;font-size:26px;font-weight:900;margin-top:4px">${state.builderVal}</div>
+                        <div style="font-size:11px;opacity:0.75;margin-top:2px">Размер ${state.builderSize} • Перетаскивается на столе</div>
+                    </div>
+                    <div style="display:flex;flex-direction:column;gap:8px;flex:1">
+                        <div class="hub-row">
+                            ${[['glass', 'Стекло'], ['dot', 'Dot-Matrix'], ['inverted', 'Белый'], ['crimson', 'Красный']].map(([id, lbl]) => `
+                                <button class="chip ${state.builderStyle === id ? 'active' : ''}" style="flex:1;white-space:nowrap" onclick="state.builderStyle='${id}';renderStore()">${lbl}</button>
+                            `).join('')}
+                        </div>
+                        <div class="hub-row">
+                            ${['1x1', '2x1', '2x2'].map(sz => `<button class="chip ${state.builderSize === sz ? 'active' : ''}" style="flex:1;white-space:nowrap" onclick="state.builderSize='${sz}';renderStore()">Размер ${sz}</button>`).join('')}
+                        </div>
+                        <button class="chip active" style="white-space:nowrap">Сохранить и добавить на рабочий стол</button>
+                    </div>
+                </div>
+            </div>
+            <div class="hub-card">
+                <div class="w-kicker">ОТКРЫТЫЙ WIDGET PLUGIN SDK ДЛЯ СТОРОННИХ ПРИЛОЖЕНИЙ</div>
+                <div class="hub-row-sub">Любая программа Linux может добавить свой виджет на рабочий стол NothingArch, разместив JSON-манифест в <span class="kbd">/usr/share/nothingarch/widgets/</span> или выполнив:</div>
+                <div class="lan-url" style="font-size:12px">nothing-widget-sdk register /path/to/app-widget.json</div>
+            </div>
+            <div class="hub-card">
+                <div class="w-kicker">ПРИМЕР МАНИФЕСТА ПРИЛОЖЕНИЯ (JSON)</div>
+                <div style="display:flex;flex-direction:column;gap:6px;font-family:'JetBrains Mono',monospace;font-size:11.5px;color:var(--dim)">
+                    <div class="lan-file"><span>{ "id": "docker", "title": "DOCKER", "style": "glass", "size": "2x1" }</span><span class="kbd" style="white-space:nowrap">Liquid Glass</span></div>
+                    <div class="lan-file"><span>{ "command": "docker ps -q | wc -l", "interval": 5, "draggable": true }</span><span class="kbd" style="white-space:nowrap">Drag & Drop</span></div>
+                </div>
+            </div>`;
+        return;
+    }
+
+    const q = state.storeQuery.trim().toLowerCase();
+    const list = STORE_APPS.filter(a => {
+        if (q) return `${a.name} ${a.replaces} ${a.desc} ${a.tags}`.toLowerCase().includes(q);
+        if (state.storeCat === 'windows') return a.win;
+        if (state.storeCat === 'all') return true;
+        return a.cat === state.storeCat;
+    });
+    storeMain.innerHTML = `
+        <div class="hub-top">
+            <div>
+                <div class="hub-title">Магазин NothingArch</div>
+                <div class="hub-sub">Привычные аналоги Windows и запуск .exe в один клик</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px">
+                <div class="store-search">
+                    <img src="${svgUrl('search', mode)}" alt="">
+                    <input value="${state.storeQuery}" placeholder="Word, Photoshop, .exe..." oninput="state.storeQuery=this.value;renderStore()">
+                </div>
+                <button class="hub-close" onclick="closeModals()">×</button>
+            </div>
+        </div>
+        <div class="store-hero">
+            <div>
+                <div class="w-kicker" style="color:var(--accent)">ПЕРЕХОД С WINDOWS ЗА 2 МИНУТЫ</div>
+                <div class="hub-row-title" style="margin-top:3px">Word → ONLYOFFICE • Photoshop → GIMP • Игры → Steam Proton • .exe → Bottles</div>
+            </div>
+            <button class="chip active" onclick="installStarterPack()">Установить всё</button>
+        </div>
+        <div class="store-grid">
+            ${list.slice(0, 6).map(a => `
+                <div class="store-card">
+                    <div class="store-head">
+                        <div class="store-ico"><img src="${svgUrl(a.icon, mode)}" alt=""></div>
+                        <div>
+                            <div class="hub-row-title">${a.name}</div>
+                            <div class="replace-tag">${a.replaces}</div>
+                        </div>
+                    </div>
+                    <div class="store-desc">${a.desc}</div>
+                    <div class="store-foot">
+                        <span class="w-kicker">${a.src}</span>
+                        <button class="chip ${a.installed ? '' : 'active'}" onclick="toggleStoreApp('${a.id}')">${a.installed ? 'Установлено ✓' : 'Установить'}</button>
+                    </div>
+                </div>
+            `).join('')}
+        </div>`;
+}
+
+function toggleStoreApp(id) {
+    const app = STORE_APPS.find(a => a.id === id);
+    if (app) { app.installed = !app.installed; renderStore(); }
+}
+
+function installStarterPack() {
+    ['onlyoffice', 'bottles', 'telegram', 'vlc', 'ark'].forEach(id => {
+        const a = STORE_APPS.find(x => x.id === id);
+        if (a) a.installed = true;
+    });
+    renderStore();
+}
+
+function renderEco() {
+    document.querySelectorAll('[data-etab]').forEach(b => b.classList.toggle('active', b.getAttribute('data-etab') === state.ecoTab));
+    const mode = state.theme === 'light' ? 'dark' : 'light';
+    const t = state.ecoTab;
+    let html = '';
+
+    if (t === 'radar') {
+        html = `
+        <div class="hub-top">
+            <div>
+                <div class="hub-title">Nothing Glyph Connect</div>
+                <div class="hub-sub">Единое световое и тактильное пространство для всех устройств Nothing и CMF</div>
+            </div>
+            <button class="hub-close" onclick="closeModals()">×</button>
+        </div>
+        <div class="glyph-radar-box">
+            <div class="radar-col">
+                <div class="eco-node" onclick="state.ecoTab='phone';renderEco()">
+                    <img src="${svgUrl('phone', mode)}" alt="">
+                    <div><div class="hub-row-title">Nothing Phone (3a)</div><div class="hub-row-sub">Wi-Fi • Glyph Drop + Буфер</div></div>
+                    <span class="eco-node-stat">86%</span>
+                </div>
+                <div class="eco-node" onclick="state.ecoTab='earbuds';renderEco()">
+                    <img src="${svgUrl('earbuds', mode)}" alt="">
+                    <div><div class="hub-row-title">Nothing Ear (a)</div><div class="hub-row-sub">BT • ANC Высокое • Dual</div></div>
+                    <span class="eco-node-stat">94/91%</span>
+                </div>
+            </div>
+            <div class="radar-core">
+                <span class="radar-core-dot"></span>
+                <div class="radar-core-title">GLYPH</div>
+                <div class="radar-core-sub">4 УСТРОЙСТВА</div>
+            </div>
+            <div class="radar-col">
+                <div class="eco-node" onclick="state.ecoTab='watch';renderEco()">
+                    <img src="${svgUrl('watch', mode)}" alt="">
+                    <div><div class="hub-row-title">CMF Watch Pro 2</div><div class="hub-row-sub">BLE • Уведомления + Пульс</div></div>
+                    <span class="eco-node-stat">81%</span>
+                </div>
+                <div class="eco-node" onclick="state.ecoTab='mesh';renderEco()">
+                    <img src="${svgUrl('laptop', mode)}" alt="">
+                    <div><div class="hub-row-title">NothingArch ПК Mesh</div><div class="hub-row-sub">LAN • Тема + Виджеты</div></div>
+                    <span class="eco-node-stat">ОНЛАЙН</span>
+                </div>
+            </div>
+        </div>
+        <div class="hub-card">
+            <div class="w-kicker">ФИРМЕННЫЙ СВЕТОВОЙ РИТМ GLYPH LINK</div>
+            <div class="hub-row">
+                ${[['pulse', 'Импульс Nothing'], ['beacon', 'Мягкий маяк'], ['timer', 'Таймер задач'], ['red', 'Тихий красный']].map(([id, lbl]) => `
+                    <button class="chip ${state.ecoPulse === id ? 'active' : ''}" style="flex:1" onclick="state.ecoPulse='${id}';renderEco()">${lbl}</button>
+                `).join('')}
+            </div>
+            <div class="hub-row">
+                <div><div class="hub-row-title">Glyph Mirroring (Световое эхо)</div><div class="hub-row-sub">Световой импульс на Nothing Phone при завершении задач и уведомлениях Linux</div></div>
+                <div class="switch ${state.ecoMirror ? 'on' : ''}" onclick="state.ecoMirror=!state.ecoMirror;renderEco()"></div>
+            </div>
+            <div class="hub-row">
+                <div><div class="hub-row-title">Общий Essential Space + Буфер обмена</div><div class="hub-row-sub">Единые быстрые заметки, скриншоты и буфер между Phone, Ноутбуком и ПК</div></div>
+                <div class="switch ${state.ecoEssential ? 'on' : ''}" onclick="state.ecoEssential=!state.ecoEssential;renderEco()"></div>
+            </div>
+            <div class="hub-row">
+                <div><div class="hub-row-title">Glyph Proximity Unlock</div><div class="hub-row-sub">Авторазблокировка ПК, когда рядом ваш Nothing Phone или CMF Watch</div></div>
+                <div class="switch ${state.ecoProx ? 'on' : ''}" onclick="state.ecoProx=!state.ecoProx;renderEco()"></div>
+            </div>
+        </div>`;
+    } else if (t === 'earbuds') {
+        html = `
+        <div class="hub-top">
+            <div>
+                <div class="hub-title">Nothing Ear (a) / Ear / CMF Buds</div>
+                <div class="hub-sub">Нативное управление ANC, эквалайзером Nothing X и низкой задержкой прямо из Linux</div>
+            </div>
+            <button class="hub-close" onclick="closeModals()">×</button>
+        </div>
+        <div class="bud-grid">
+            <div class="bud-card"><div class="w-kicker">ЛЕВЫЙ НАУШНИК</div><div class="bud-pct">94%</div><div class="hub-row-sub">В ухе • Активен</div></div>
+            <div class="bud-card"><div class="w-kicker">ПРАВЫЙ НАУШНИК</div><div class="bud-pct">91%</div><div class="hub-row-sub">В ухе • Активен</div></div>
+            <div class="bud-card"><div class="w-kicker">ЗАРЯДНЫЙ КЕЙС</div><div class="bud-pct">78%</div><div class="hub-row-sub">USB-C • Готов</div></div>
+        </div>
+        <div class="hub-card">
+            <div class="w-kicker">ШУМОПОДАВЛЕНИЕ (ANC)</div>
+            <div class="hub-row">
+                ${[['anc_high', 'ANC Высокое'], ['anc_adapt', 'Адаптивное'], ['transparency', 'Прозрачность'], ['off', 'Выкл']].map(([id, lbl]) => `
+                    <button class="chip ${state.earAnc === id ? 'active' : ''}" style="flex:1" onclick="state.earAnc='${id}';renderEco()">${lbl}</button>
+                `).join('')}
+            </div>
+        </div>
+        <div class="hub-card">
+            <div class="w-kicker">ЭКВАЛАЙЗЕР NOTHING X И ULTRA BASS</div>
+            <div class="hub-row">
+                ${[['balanced', 'Сбалансированный'], ['bass', 'Больше баса'], ['voice', 'Вокал'], ['treble', 'Студия']].map(([id, lbl]) => `
+                    <button class="chip ${state.earEq === id ? 'active' : ''}" style="flex:1" onclick="state.earEq='${id}';renderEco()">${lbl}</button>
+                `).join('')}
+            </div>
+            <div class="slider-line">
+                <div class="slider-top"><span>Уровень Ultra Bass</span><span class="slider-val" id="bassVal">${state.earBass} / 5</span></div>
+                <input type="range" min="1" max="5" value="${state.earBass}" oninput="state.earBass=+this.value;document.getElementById('bassVal').textContent=this.value+' / 5'">
+            </div>
+            <div class="hub-row">
+                <div><div class="hub-row-title">Игровой режим низкой задержки (Low Latency)</div><div class="hub-row-sub">Синхронизация звука без задержки в играх и видео</div></div>
+                <div class="switch ${state.earLowLat ? 'on' : ''}" onclick="state.earLowLat=!state.earLowLat;renderEco()"></div>
+            </div>
+            <div class="hub-row">
+                <div><div class="hub-row-title">Dual Connection (Nothing Phone ↔ NothingArch)</div><div class="hub-row-sub">Автоматический перехват звука при входящем звонке на телефон</div></div>
+                <div class="switch ${state.earDual ? 'on' : ''}" onclick="state.earDual=!state.earDual;renderEco()"></div>
+            </div>
+        </div>`;
+    } else if (t === 'phone') {
+        html = `
+        <div class="hub-top">
+            <div>
+                <div class="hub-title">Nothing Phone (3a) • Экран и Glyph</div>
+                <div class="hub-sub">Клонирование экрана 60 FPS (scrcpy), Wi-Fi ADB, Glyph Drop и общий буфер</div>
+            </div>
+            <button class="hub-close" onclick="closeModals()">×</button>
+        </div>
+        <div class="phone-layout">
+            <div style="display:flex;flex-direction:column;gap:12px">
+                <div class="hub-card">
+                    <div class="w-kicker">КЛОНИРОВАНИЕ ЭКРАНА ТЕЛЕФОНА (SCRCPY)</div>
+                    <div class="hub-row">
+                        <button class="chip active" style="flex:1" onclick="state.mirrorActive=!state.mirrorActive;renderEco()">${state.mirrorActive ? '● Трансляция 60 FPS активна' : 'Клонировать экран'}</button>
+                        <button class="chip" onclick="state.mirrorScreenOff=!state.mirrorScreenOff;renderEco()">${state.mirrorScreenOff ? 'OLED выкл ✓' : 'Погасить OLED'}</button>
+                    </div>
+                    <div class="sensor-strip">
+                        <span class="sensor-pill">Wi-Fi ADB: 192.168.1.42:5555</span>
+                        <span class="sensor-pill">Звук → Linux</span>
+                        <span class="sensor-pill">Клавиатура + Мышь</span>
+                    </div>
+                </div>
+                <div class="hub-card">
+                    <div class="w-kicker">БЫСТРЫЕ ДЕЙСТВИЯ</div>
+                    <div class="hub-row">
+                        <button class="chip" style="flex:1">Glyph Drop</button>
+                        <button class="chip" style="flex:1">Найти (Glyph)</button>
+                        <button class="chip" style="flex:1">Трекпад</button>
+                    </div>
+                </div>
+                <div class="hub-card">
+                    <div class="hub-row"><div><div class="hub-row-title">Двусторонний буфер обмена</div><div class="hub-row-sub">Мгновенная синхронизация текста и ссылок</div></div><div class="switch ${state.ecoClip ? 'on' : ''}" onclick="state.ecoClip=!state.ecoClip;renderEco()"></div></div>
+                    <div class="hub-row"><div><div class="hub-row-title">Зеркало уведомлений и SMS</div><div class="hub-row-sub">Быстрый ответ прямо с рабочего стола</div></div><div class="switch ${state.ecoMirror ? 'on' : ''}" onclick="state.ecoMirror=!state.ecoMirror;renderEco()"></div></div>
+                    <div class="hub-row"><div><div class="hub-row-title">Glyph Proximity Unlock</div><div class="hub-row-sub">Разблокировка ПК по близости телефона</div></div><div class="switch ${state.ecoProx ? 'on' : ''}" onclick="state.ecoProx=!state.ecoProx;renderEco()"></div></div>
+                </div>
+            </div>
+            <div class="phone-frame">
+                <div class="phone-screen">
+                    <div class="phone-cam"></div>
+                    <div style="display:flex;justify-content:space-between;font-size:9.5px;color:var(--dim)"><span>Nothing OS 3</span><span>5G • 86%</span></div>
+                    <div class="phone-clock">14:28</div>
+                    <div style="text-align:center;font-size:9.5px;color:var(--accent);font-weight:700;letter-spacing:1px">● SCRCPY LIVE 60 FPS</div>
+                    <div class="phone-card">
+                        <div style="font-weight:700;margin-bottom:3px">NothingArch подключён</div>
+                        <div style="color:var(--dim);font-size:9.5px">Управление мышкой, клавиатурой и буфером активно</div>
+                    </div>
+                    <div class="phone-card">
+                        <div style="color:var(--accent);font-weight:700;font-size:9px">ESSENTIAL SPACE</div>
+                        <div style="color:var(--fg);font-size:10px;margin-top:2px">Заметки синхронизированы с ПК</div>
+                    </div>
+                    <div class="phone-icons">
+                        <div class="phone-app"><img src="${svgUrl('phone', 'light')}" alt=""></div>
+                        <div class="phone-app"><img src="${svgUrl('browser', 'light')}" alt=""></div>
+                        <div class="phone-app"><img src="${svgUrl('earbuds', 'light')}" alt=""></div>
+                        <div class="phone-app"><img src="${svgUrl('settings', 'light')}" alt=""></div>
+                    </div>
+                </div>
+            </div>
+        </div>`;
+    } else if (t === 'share') {
+        const qrPattern = [
+            1,1,1,0,1,1,1,
+            1,0,1,1,1,0,1,
+            1,1,1,0,1,1,1,
+            0,1,0,2,0,1,0,
+            1,0,1,1,0,1,1,
+            1,1,0,0,1,0,1,
+            1,0,1,1,1,1,0,
+        ];
+        html = `
+        <div class="hub-top">
+            <div>
+                <div class="hub-title">Общая папка в локальной сети (LAN)</div>
+                <div class="hub-sub">Любой телефон, Windows, macOS или Linux в Wi-Fi откроет ваши файлы через браузер</div>
+            </div>
+            <button class="hub-close" onclick="closeModals()">×</button>
+        </div>
+        <div class="hub-card">
+            <div class="lan-hero">
+                <div>
+                    <div class="w-kicker">АКТИВНЫЙ СЕТЕВОЙ ПОРТАЛ • ~/ОБЩАЯ ПАПКА</div>
+                    <div class="lan-url">${state.lanShareOn ? '● http://192.168.1.42:8090' : '○ Портал остановлен'}</div>
+                    <div class="hub-row" style="margin-top:10px">
+                        <button class="chip ${state.lanShareOn ? '' : 'active'}" style="flex:1" onclick="state.lanShareOn=!state.lanShareOn;renderEco()">${state.lanShareOn ? 'Остановить доступ' : 'Включить доступ по Wi-Fi'}</button>
+                        <button class="chip active">Открыть папку</button>
+                    </div>
+                </div>
+                <div class="qr-box" title="Отсканируйте камерой телефона">
+                    ${qrPattern.map(v => `<div class="qr-dot ${v === 2 ? 'red' : v === 0 ? 'off' : ''}"></div>`).join('')}
+                </div>
+            </div>
+        </div>
+        <div class="hub-card">
+            <div class="w-kicker">ФАЙЛЫ В ОБЩЕЙ ПАПКЕ (4 ОБЪЕКТА)</div>
+            <div class="lan-files">
+                <div class="lan-file"><span>Фото_с_Nothing_Phone/</span><span class="kbd">Папка</span></div>
+                <div class="lan-file"><span>Презентация_2026.pdf</span><span class="kbd">4.8 МБ</span></div>
+                <div class="lan-file"><span>Обои_4K_Pack.zip</span><span class="kbd">62.4 МБ</span></div>
+                <div class="lan-file"><span>Видео_ролик.mp4</span><span class="kbd">148 МБ</span></div>
+            </div>
+        </div>
+        <div class="hub-card">
+            <div class="hub-row"><div><div class="hub-row-title">Разрешить загрузку файлов с других устройств</div><div class="hub-row-sub">Участники Wi-Fi смогут отправлять файлы прямо в вашу папку через браузер</div></div><div class="switch ${state.lanUpload ? 'on' : ''}" onclick="state.lanUpload=!state.lanUpload;renderEco()"></div></div>
+            <div class="hub-row"><div><div class="hub-row-title">Защита PIN-кодом</div><div class="hub-row-sub">${state.lanPin ? 'Требуется PIN-код (4829) для входа' : 'Открытый доступ для всех в домашней Wi-Fi сети'}</div></div><div class="switch ${state.lanPin ? 'on' : ''}" onclick="state.lanPin=!state.lanPin;renderEco()"></div></div>
+        </div>`;
+    } else if (t === 'watch') {
+        html = `
+        <div class="hub-top">
+            <div>
+                <div class="hub-title">CMF Watch Pro 2</div>
+                <div class="hub-sub">Bluetooth LE • Заряд 81% • Пульс 68 уд/мин • 7 420 шагов</div>
+            </div>
+            <button class="hub-close" onclick="closeModals()">×</button>
+        </div>
+        <div class="hub-card">
+            <div class="hub-row"><div><div class="hub-row-title">Уведомления Linux на запястье</div><div class="hub-row-sub">Системные события и мессенджеры приходят на CMF Watch</div></div><div class="switch ${state.watchNotify ? 'on' : ''}" onclick="state.watchNotify=!state.watchNotify;renderEco()"></div></div>
+            <div class="hub-row"><div><div class="hub-row-title">Разблокировка по близости часов</div><div class="hub-row-sub">Автоматический вход без ввода пароля рядом с ПК</div></div><div class="switch ${state.ecoProx ? 'on' : ''}" onclick="state.ecoProx=!state.ecoProx;renderEco()"></div></div>
+        </div>`;
+    } else {
+        html = `
+        <div class="hub-top">
+            <div>
+                <div class="hub-title">NothingArch Mesh (Ноутбук ↔ ПК)</div>
+                <div class="hub-sub">Локальная синхронизация Liquid Glass, обоев, раскладки виджетов и заметок по Wi-Fi</div>
+            </div>
+            <button class="hub-close" onclick="closeModals()">×</button>
+        </div>
+        <div class="hub-card">
+            <div class="hub-row"><div><div class="hub-row-title">Автосинхронизация NothingArch Mesh</div><div class="hub-row-sub">Тема, акценты, обои 4K и буфер обмена общие для всех ваших ПК</div></div><div class="switch ${state.ecoMesh ? 'on' : ''}" onclick="state.ecoMesh=!state.ecoMesh;renderEco()"></div></div>
+            <div class="hub-row"><div><div class="hub-row-title">Синхронизация Essential Space</div><div class="hub-row-sub">Виджет «Быстрая заметка» обновляется мгновенно на всех устройствах</div></div><div class="switch ${state.ecoEssential ? 'on' : ''}" onclick="state.ecoEssential=!state.ecoEssential;renderEco()"></div></div>
+        </div>`;
+    }
+    ecoMain.innerHTML = html;
+}
+
+function toggleNothingWidget(id) {
+    if (state.addedWidgets.includes(id)) state.addedWidgets = state.addedWidgets.filter(x => x !== id);
+    else state.addedWidgets.push(id);
+    renderStore();
+}
+
+const VPN_SERVERS = [
+    { id: 'fi', name: 'Финляндия • Хельсинки', proto: 'VLESS Reality', ping: 28, ip: '185.220.41.12' },
+    { id: 'nl', name: 'Нидерланды • Амстердам', proto: 'VLESS Vision', ping: 41, ip: '194.165.18.90' },
+    { id: 'de', name: 'Германия • Франкфурт', proto: 'Hysteria2', ping: 46, ip: '91.107.204.55' },
+    { id: 'jp', name: 'Япония • Токио', proto: 'WireGuard', ping: 118, ip: '45.76.198.21' },
+];
+
+function renderVpn() {
+    const cur = VPN_SERVERS.find(s => s.id === state.vpnServer) || VPN_SERVERS[0];
+    vpnSide.innerHTML = `
+        <div class="hub-brand">
+            <span class="hub-brand-dot"></span>
+            <div>
+                <div class="hub-brand-title">Nothing VPN</div>
+                <div class="hub-brand-sub">Sing-Box • Стиль Happ</div>
+            </div>
+        </div>
+        <div class="vpn-ring-wrap">
+            <div class="vpn-ring ${state.vpnConnected ? '' : 'off'}" onclick="state.vpnConnected=!state.vpnConnected;renderVpn()">
+                <img src="${svgUrl('vpn', state.vpnConnected ? 'red' : 'light')}" alt="">
+                <span style="font-size:10px;font-weight:800;letter-spacing:1.2px">${state.vpnConnected ? 'АКТИВЕН' : 'ВКЛЮЧИТЬ'}</span>
+            </div>
+            <div style="font-family:'Doto',monospace;font-size:20px;font-weight:900">${state.vpnConnected ? '00:42:18' : '00:00:00'}</div>
+            <div class="hub-row-sub">${state.vpnConnected ? '↓ 68.4 МБ/с • ↑ 14.2 МБ/с' : 'Отключено'}</div>
+        </div>
+        <div class="hub-card" style="padding:11px 12px">
+            <div class="w-kicker">РЕЖИМ МАРШРУТИЗАЦИИ</div>
+            <div class="hub-row">
+                <button class="chip ${state.vpnMode === 'tun' ? 'active' : ''}" style="flex:1" onclick="state.vpnMode='tun';renderVpn()">TUN ПК</button>
+                <button class="chip ${state.vpnMode === 'proxy' ? 'active' : ''}" style="flex:1" onclick="state.vpnMode='proxy';renderVpn()">SOCKS5</button>
+            </div>
+            <div class="hub-row"><span style="font-size:11.5px">Обход .ru / банков</span><div class="switch ${state.vpnSplitRu ? 'on' : ''}" onclick="state.vpnSplitRu=!state.vpnSplitRu;renderVpn()"></div></div>
+            <div class="hub-row"><span style="font-size:11.5px">Обход LAN / Mesh</span><div class="switch ${state.vpnBypassLan ? 'on' : ''}" onclick="state.vpnBypassLan=!state.vpnBypassLan;renderVpn()"></div></div>
+            <div class="hub-row"><span style="font-size:11.5px">Kill Switch</span><div class="switch ${state.vpnKillSwitch ? 'on' : ''}" onclick="state.vpnKillSwitch=!state.vpnKillSwitch;renderVpn()"></div></div>
+        </div>`;
+
+    vpnMain.innerHTML = `
+        <div class="hub-top">
+            <div>
+                <div class="hub-title">Подписки и серверы (Happ Engine)</div>
+                <div class="hub-sub">Поддержка подписок Happ, VLESS Reality, VMess, Trojan, Hysteria2 и WireGuard • IP: ${state.vpnConnected ? cur.ip : 'Прямой'}</div>
+            </div>
+            <button class="hub-close" onclick="closeModals()">×</button>
+        </div>
+        <div class="hub-card" style="padding:12px 14px">
+            <div class="w-kicker">ИМПОРТ ПОДПИСКИ ИЛИ КЛЮЧА ИЗ БУФЕРА</div>
+            <div class="hub-row">
+                <div class="store-search" style="flex:1"><input placeholder="Вставьте https://подписка или vless:// / hy2:// / wg://"></div>
+                <button class="chip active">Добавить</button>
+                <button class="chip">Пинг всех</button>
+            </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:9px">
+            ${VPN_SERVERS.map(s => `
+                <div class="vpn-srv ${state.vpnServer === s.id ? 'active' : ''}" onclick="state.vpnServer='${s.id}';renderVpn()">
+                    <div>
+                        <div class="hub-row-title">${s.name}</div>
+                        <div class="hub-row-sub">${s.proto} • ${s.ip}</div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:10px">
+                        <span class="ping-pill">${s.ping} мс</span>
+                        <span class="chip ${state.vpnServer === s.id ? 'active' : ''}">${state.vpnServer === s.id ? 'Выбран' : 'Выбрать'}</span>
+                    </div>
+                </div>
+            `).join('')}
+        </div>`;
+}
+
+function runPreviewAgent(promptText) {
+    const inp = document.getElementById('aiPromptInput');
+    const txt = (promptText || (inp ? inp.value : '')).trim();
+    if (!txt) return;
+    if (inp) inp.value = '';
+    state.aiSnapshot = {
+        theme: state.theme,
+        accent: state.accent,
+        barStyle: state.barStyle,
+        barAutohide: state.barAutohide,
+        dockStyle: state.dockStyle,
+        dockAutohide: state.dockAutohide,
+    };
+    const p = txt.toLowerCase();
+    const badges = [];
+    if (p.includes('светл')) { state.theme = 'light'; badges.push('✓ set_theme (light)'); }
+    else if (p.includes('тёмн') || p.includes('темн')) { state.theme = 'dark'; badges.push('✓ set_theme (dark)'); }
+    if (p.includes('ледян') || p.includes('син')) { state.accent = ACCENTS[2]; badges.push('✓ accent (#3b9eff)'); }
+    if (p.includes('изумруд') || p.includes('зел')) { state.accent = ACCENTS[3]; badges.push('✓ accent (#26c978)'); }
+    if (p.includes('раздельн')) { state.barStyle = 'split'; badges.push('✓ bar_style (split)'); }
+    if (p.includes('автоскр') && (p.includes('верх') || p.includes('остров'))) { state.barAutohide = true; badges.push('✓ bar_autohide (true)'); }
+    if (p.includes('windows') || p.includes('win 11')) { state.dockStyle = 'windows_bar'; badges.push('✓ dock_style (windows_bar)'); }
+    if (p.includes('точечн')) { state.dockStyle = 'nothing_dots'; badges.push('✓ dock_style (nothing_dots)'); }
+    if (p.includes('виджет') || p.includes('допиш')) { badges.push('✓ extend_os (custom_widget.json)'); }
+    if (!badges.length) badges.push('✓ nothing-agentd (применено)');
+    state.aiLog.push({ role: 'user', text: txt });
+    state.aiLog.push({
+        role: 'bot',
+        text: `Команда выполнена моделью ${state.aiModel} через встроенный Nothing OS Agent. Изменения применены к рабочему столу.`,
+        badges,
+    });
+    applyAll();
+    renderAi();
+}
+
+function rollbackPreviewAgent() {
+    if (state.aiSnapshot) {
+        Object.assign(state, state.aiSnapshot);
+        state.aiSnapshot = null;
+        applyAll();
+    }
+    state.aiLog.push({
+        role: 'bot',
+        text: 'Выполнен мгновенный откат ОС к предыдущему снимку snap_0125.',
+        badges: ['✓ rollback_last (snap_0125)'],
+    });
+    renderAi();
+}
+
+function renderAi() {
+    const mode = state.theme === 'light' ? 'dark' : 'light';
+    aiSide.innerHTML = `
+        <div class="hub-brand">
+            <span class="hub-brand-dot"></span>
+            <div>
+                <div class="hub-brand-title">Nothing OS Agent</div>
+                <div class="hub-brand-sub">Встроенное ИИ-ядро ОС</div>
+            </div>
+        </div>
+        ${[['agent', 'Агент ОС (Автопилот)'], ['chat', 'Чат и анализ'], ['linux', 'Linux и Код'], ['essential', 'Essential Space']].map(([id, lbl]) => `
+            <button class="hub-nav ${state.aiMode === id ? 'active' : ''}" onclick="state.aiMode='${id}';renderAi()"><img src="${svgUrl('ai', mode)}" alt="">${lbl}</button>
+        `).join('')}
+        <div class="hub-card" style="margin-top:6px;padding:10px 11px;gap:8px">
+            <div class="w-kicker">МАЛАЯ ЛОКАЛЬНАЯ МОДЕЛЬ</div>
+            <div class="hub-row">
+                <button class="chip ${state.aiProvider === 'ollama' ? 'active' : ''}" style="flex:1;padding:5px 8px;font-size:11px" onclick="state.aiProvider='ollama';state.aiModel='qwen2.5:3b';renderAi()">Ollama 3B+</button>
+                <button class="chip ${state.aiProvider === 'cloud' ? 'active' : ''}" style="flex:1;padding:5px 8px;font-size:11px" onclick="state.aiProvider='cloud';state.aiModel='gemini-2.5-flash';renderAi()">API</button>
+            </div>
+            <div class="sensor-strip">
+                ${(state.aiProvider === 'ollama' ? ['qwen2.5:3b', 'gemma3:4b', 'llama3.2:3b'] : ['gemini-2.5-flash', 'gpt-4o-mini', 'deepseek-v3']).map(m => `
+                    <span class="sensor-pill" style="cursor:pointer;${state.aiModel === m ? 'border-color:var(--accent);color:var(--fg)' : ''}" onclick="state.aiModel='${m}';renderAi()">${m}</span>
+                `).join('')}
+            </div>
+            <div class="w-kicker" style="margin-top:2px">УРОВЕНЬ АВТОНОМНОСТИ</div>
+            <div class="hub-row" style="gap:5px">
+                ${[['confirm', 'План'], ['smart', 'Авто UI'], ['autopilot', 'Полный']].map(([aid, albl]) => `
+                    <button class="chip ${state.aiAutonomy === aid ? 'active' : ''}" style="flex:1;padding:4px 6px;font-size:10.5px;white-space:nowrap" onclick="state.aiAutonomy='${aid}';renderAi()">${albl}</button>
+                `).join('')}
+            </div>
+        </div>
+        <div class="hub-sidebar-foot">
+            <button class="hub-cta" style="white-space:nowrap" onclick="rollbackPreviewAgent()"><img src="assets/svg/restart-light.svg" alt="">Откатить изменение ОС</button>
+        </div>`;
+
+    aiMain.innerHTML = `
+        <div class="hub-top">
+            <div>
+                <div class="hub-title">Nothing OS Agent • Управление и доработка ОС</div>
+                <div class="hub-sub">Модель: ${state.aiModel} (~2 ГБ ОЗУ) • Сокет: nothing-agentd • Автоснимки и мгновенный откат</div>
+            </div>
+            <button class="hub-close" onclick="closeModals()">×</button>
+        </div>
+        <div class="agent-recipe-row">
+            <button class="agent-recipe" onclick="runPreviewAgent('Сделай ледяную тёмную тему, раздельный верх с автоскрытием и панель Windows 11')">✦ Ледяная тема + Раздельный верх + Win 11</button>
+            <button class="agent-recipe" onclick="runPreviewAgent('Допиши виджет курса BTC и включи точечный док Nothing')">✦ Дописать виджет BTC + Точечный док</button>
+            <button class="agent-recipe" onclick="runPreviewAgent('Переключи на светлую тему с изумрудным акцентом')">✦ Светлая тема + Изумрудный акцент</button>
+        </div>
+        <div class="ai-stream">
+            ${state.aiLog.map(m => m.role === 'user'
+                ? `<div class="ai-msg"><div class="w-kicker" style="margin-bottom:4px">ВЫ • ПРИКАЗ СИСТЕМЕ</div>${m.text}</div>`
+                : `<div class="ai-msg bot"><div class="w-kicker" style="color:var(--accent);margin-bottom:5px">● NOTHING OS AGENT • ${state.aiModel.toUpperCase()}</div>${m.text}${m.badges ? `<div class="agent-badge-row">${m.badges.map(b => `<span class="agent-badge">${b}</span>`).join('')}</div>` : ''}</div>`
+            ).join('')}
+        </div>
+        <div class="ai-input-bar">
+            <input id="aiPromptInput" placeholder="Прикажите ОС: сменить стиль, скрыть остров, дописать виджет или хоткей..." onkeydown="if(event.key==='Enter')runPreviewAgent()">
+            <button class="chip active" style="white-space:nowrap" onclick="runPreviewAgent()">Выполнить</button>
+        </div>`;
+}
+
+function setDriverPreset(mode) {
+    state.driverBundles.forEach(b => {
+        if (mode === 'rec') b.on = !!(b.det || b.ess);
+        else if (mode === 'min') b.on = !!b.ess;
+        else b.on = true;
+    });
+    renderDrivers();
+}
+
+function renderDrivers() {
+    const selCount = state.driverBundles.filter(b => b.on).length;
+    const selMb = state.driverBundles.filter(b => b.on).reduce((s, b) => s + b.mb, 0);
+    drvSide.innerHTML = `
+        <div class="hub-brand">
+            <span class="hub-brand-dot"></span>
+            <div>
+                <div class="hub-brand-title">Установка ОС</div>
+                <div class="hub-brand-sub">Шаг 3 из 4 • Драйверы</div>
+            </div>
+        </div>
+        <div class="hub-card" style="padding:11px 12px">
+            <div class="w-kicker">ОБНАРУЖЕННОЕ ЖЕЛЕЗО</div>
+            <div class="sensor-strip">
+                <span class="sensor-pill" style="border-color:var(--accent);color:var(--fg)">AMD Ryzen 7</span>
+                <span class="sensor-pill" style="border-color:var(--accent);color:var(--fg)">NVIDIA RTX 4070</span>
+                <span class="sensor-pill">Intel Wi-Fi 6E</span>
+                <span class="sensor-pill">Bluetooth 5.3</span>
+                <span class="sensor-pill">PipeWire SOF</span>
+            </div>
+        </div>
+        <div class="hub-card" style="padding:11px 12px">
+            <div class="w-kicker">СВОДКА УСТАНОВКИ</div>
+            <div class="hub-row"><span class="hub-row-sub">Выбрано пакетов</span><span class="kbd">${selCount} из ${state.driverBundles.length}</span></div>
+            <div class="hub-row"><span class="hub-row-sub">Размер загрузки</span><span class="kbd">~${selMb} МБ</span></div>
+            <div class="hub-row"><span class="hub-row-sub">Пропущено лишних</span><span class="kbd">${state.driverBundles.length - selCount}</span></div>
+        </div>
+        <div class="hub-sidebar-foot">
+            <button class="hub-cta" style="white-space:nowrap" onclick="closeModals()"><img src="assets/svg/settings-light.svg" alt="">Установить (${selCount}) и далее</button>
+        </div>`;
+
+    drvMain.innerHTML = `
+        <div class="hub-top">
+            <div>
+                <div class="hub-title">Выбор драйверов для вашего устройства</div>
+                <div class="hub-sub">Автоопределение PCI / USB / CPU • Вы можете отключить любые ненужные драйверы перед установкой ОС</div>
+            </div>
+            <button class="hub-close" onclick="closeModals()">×</button>
+        </div>
+        <div class="hub-row">
+            <button class="chip active" style="flex:1;white-space:nowrap" onclick="setDriverPreset('rec')">Рекомендуемые под моё железо</button>
+            <button class="chip" style="flex:1;white-space:nowrap" onclick="setDriverPreset('min')">Только базовые (минимум)</button>
+            <button class="chip" style="flex:1;white-space:nowrap" onclick="setDriverPreset('all')">Выбрать все</button>
+        </div>
+        <div class="drv-grid">
+            ${state.driverBundles.map(b => `
+                <div class="drv-card ${b.on ? 'on' : ''}">
+                    <div>
+                        <div class="drv-tag ${b.det ? '' : 'opt'}">${b.cat} • ${b.det ? 'ОБНАРУЖЕНО' : 'ОПЦИОНАЛЬНО'} • ${b.mb} МБ</div>
+                        <div class="hub-row-title" style="margin-top:2px">${b.name}</div>
+                        <div class="hub-row-sub">${b.desc}</div>
+                    </div>
+                    <div class="switch ${b.on ? 'on' : ''}" onclick="const x=state.driverBundles.find(i=>i.id==='${b.id}');x.on=!x.on;renderDrivers()"></div>
+                </div>
+            `).join('')}
+        </div>`;
+}
+
+function renderVm() {
+    const mode = state.theme === 'light' ? 'dark' : 'light';
+    vmSide.innerHTML = `
+        <div class="hub-brand">
+            <span class="hub-brand-dot"></span>
+            <div>
+                <div class="hub-brand-title">VM Studio</div>
+                <div class="hub-brand-sub">Встроенный KVM / QEMU</div>
+            </div>
+        </div>
+        <button class="hub-nav ${state.vmTab === 'list' ? 'active' : ''}" onclick="state.vmTab='list';renderVm()"><img src="${svgUrl('vm', mode)}" alt="">Виртуальные машины</button>
+        <button class="hub-nav ${state.vmTab === 'create' ? 'active' : ''}" onclick="state.vmTab='create';renderVm()"><img src="${svgUrl('plus', mode)}" alt="">Создать новую ВМ</button>
+        <div class="hub-card" style="margin-top:8px;padding:11px 12px">
+            <div class="w-kicker">АППАРАТНЫЙ СТЕК</div>
+            <div class="sensor-strip">
+                <span class="sensor-pill">KVM Аппаратный</span>
+                <span class="sensor-pill">UEFI OVMF</span>
+                <span class="sensor-pill">TPM 2.0 (Win 11)</span>
+                <span class="sensor-pill">VirGL 3D GPU</span>
+                <span class="sensor-pill">VirtioFS Папка</span>
+            </div>
+        </div>
+        <div class="hub-sidebar-foot">
+            <button class="hub-cta" style="white-space:nowrap" onclick="state.vmTab='create';renderVm()"><img src="assets/svg/plus-light.svg" alt="">Создать новую ВМ</button>
+        </div>`;
+
+    vmMain.innerHTML = `
+        <div class="hub-top">
+            <div>
+                <div class="hub-title">Nothing VM Studio (KVM / QEMU)</div>
+                <div class="hub-sub">Запуск Windows 11 Pro (UEFI + TPM 2.0) и Linux-песочниц на нативной скорости процессора</div>
+            </div>
+            <button class="hub-close" onclick="closeModals()">×</button>
+        </div>
+        <div class="vm-card">
+            <div class="vm-thumb">
+                <div style="display:flex;justify-content:space-between;font-size:9.5px;color:#8cc8ff"><span>● ЗАПУЩЕНА</span><span>VirGL 3D</span></div>
+                <div style="font-size:13px;font-weight:800;text-align:center">Windows 11 Pro</div>
+                <div style="display:flex;justify-content:center;gap:4px"><span style="width:14px;height:4px;border-radius:9px;background:#60a5fa"></span><span style="width:6px;height:4px;border-radius:9px;background:rgba(255,255,255,.45)"></span></div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px">
+                <div class="hub-row">
+                    <div>
+                        <div class="hub-row-title">Windows 11 Pro (Для редких .exe)</div>
+                        <div class="hub-row-sub">4 vCPU • 8 ГБ ОЗУ • 64 ГБ QCOW2 • UEFI + TPM 2.0 • VirtioFS</div>
+                    </div>
+                    <span class="ping-pill" style="white-space:nowrap">CPU 11%</span>
+                </div>
+                <div class="hub-row">
+                    <button class="chip active" style="white-space:nowrap">Открыть экран</button>
+                    <button class="chip" style="white-space:nowrap">Снимок</button>
+                    <button class="chip" style="white-space:nowrap">Пауза</button>
+                    <button class="chip" style="white-space:nowrap">Выключить</button>
+                </div>
+            </div>
+        </div>
+        <div class="vm-card">
+            <div class="vm-thumb linux">
+                <div style="display:flex;justify-content:space-between;font-size:9.5px;color:var(--dim)"><span>○ ОСТАНОВЛЕНА</span><span>UEFI</span></div>
+                <div style="font-family:'Doto',monospace;font-size:15px;font-weight:900;text-align:center">ARCH SANDBOX</div>
+                <div style="font-size:9px;text-align:center;color:var(--accent)">БЕЗОПАСНАЯ ПЕСОЧНИЦА</div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px">
+                <div class="hub-row">
+                    <div>
+                        <div class="hub-row-title">Arch / Ubuntu Песочница</div>
+                        <div class="hub-row-sub">4 vCPU • 4 ГБ ОЗУ • 32 ГБ QCOW2 • Проверка программ и скриптов без риска</div>
+                    </div>
+                </div>
+                <div class="hub-row">
+                    <button class="chip active">Запустить ВМ</button>
+                    <button class="chip">Выбрать .ISO</button>
+                    <button class="chip">Настроить ресурсы</button>
+                </div>
+            </div>
+        </div>
+        <div class="hub-card" style="padding:12px 15px">
+            <div class="w-kicker">БЫСТРЫЕ ШАБЛОНЫ СОЗДАНИЯ ВМ В 3 КЛИКА</div>
+            <div class="hub-row">
+                <button class="chip active" style="flex:1">Windows 11 + TPM 2.0</button>
+                <button class="chip" style="flex:1">Linux (UEFI + 3D VirGL)</button>
+                <button class="chip" style="flex:1">Одноразовая Live ISO</button>
+            </div>
+        </div>`;
+}
+
+document.getElementById('tbAgentBtn').onclick = () => { state.aiMode = 'agent'; openModal(aiModal); renderAi(); };
+document.getElementById('dockStore').onclick = () => { openModal(storeModal); renderStore(); };
+document.getElementById('dockEco').onclick = () => { openModal(ecoModal); renderEco(); };
+document.getElementById('dockVpn').onclick = () => { openModal(vpnModal); renderVpn(); };
+document.getElementById('dockAi').onclick = () => { openModal(aiModal); renderAi(); };
+document.getElementById('dockVm').onclick = () => { openModal(vmModal); renderVm(); };
+document.getElementById('storeBundleBtn').onclick = () => installStarterPack();
+document.querySelectorAll('[data-scat]').forEach(b => { b.onclick = () => { state.storeCat = b.getAttribute('data-scat'); renderStore(); }; });
+document.querySelectorAll('[data-etab]').forEach(b => { b.onclick = () => { state.ecoTab = b.getAttribute('data-etab'); renderEco(); }; });
+
+function setDeviceMode(mode) {
+    state.deviceMode = mode;
+    if (mode === 'desktop') state.powerProfile = 'perf';
+    else if (mode === 'laptop') state.powerProfile = 'bal';
+    document.querySelectorAll('#ccPowerChips .chip').forEach(x => x.classList.toggle('active', x.getAttribute('data-prof') === state.powerProfile));
+    applyAll();
+    renderSettingsTab();
+}
+
+function demoWorkspaceSlide() {
+    closeModals();
+    const canvas = document.getElementById('widgetCanvas');
+    const dots = document.querySelectorAll('.ws-dot');
+    canvas.style.transform = 'translateX(-48px) scale(0.985)';
+    dots.forEach((d, i) => d.classList.toggle('active', i === 1));
+    setTimeout(() => {
+        canvas.style.transform = 'translateX(0) scale(1)';
+        dots.forEach((d, i) => d.classList.toggle('active', i === 0));
+    }, 520);
+}
+
+document.querySelectorAll('.ws-dot').forEach((dot, idx) => {
+    dot.onclick = () => {
+        const canvas = document.getElementById('widgetCanvas');
+        document.querySelectorAll('.ws-dot').forEach((d, i) => d.classList.toggle('active', i === idx));
+        canvas.style.transform = `translateX(${idx % 2 === 0 ? -24 : 24}px)`;
+        setTimeout(() => { canvas.style.transform = 'translateX(0)'; }, 180);
+    };
+});
+
+function setTheme(th) {
+    state.theme = th;
+    applyAll();
+    renderSettingsTab();
+}
+
+function setAccent(id) {
+    const found = ACCENTS.find(a => a.id === id);
+    if (found) state.accent = found;
+    applyAll();
+    renderSettingsTab();
+}
+
+function applyPreset(key) {
+    state.widgets = JSON.parse(JSON.stringify(PRESETS[key]));
+    applyAll();
+    if (settingsModal.classList.contains('open')) renderSettingsTab();
+}
+
+function enterEditMode() {
+    closeModals();
+    state.editMode = true;
+    applyAll();
+}
+
+document.getElementById('tbClock').onclick = () => openModal(ccModal);
+document.getElementById('tbWifi').onclick = () => openModal(ccModal);
+document.getElementById('dockCC').onclick = () => openModal(ccModal);
+document.getElementById('dockSettings').onclick = () => { openModal(settingsModal); renderSettingsTab(); };
+document.getElementById('dockPower').onclick = () => openModal(powerModal);
+document.getElementById('dockTheme').onclick = () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; applyAll(); };
+document.getElementById('dockEdit').onclick = () => { state.editMode = !state.editMode; applyAll(); };
+document.getElementById('editDoneBtn').onclick = () => { state.editMode = false; applyAll(); };
+document.getElementById('hubEditBtn').onclick = () => enterEditMode();
+
+document.querySelectorAll('[data-preset]').forEach(btn => {
+    btn.onclick = () => applyPreset(btn.getAttribute('data-preset'));
+});
+
+document.querySelectorAll('[data-tab]').forEach(btn => {
+    btn.onclick = () => {
+        state.activeTab = btn.getAttribute('data-tab');
+        renderSettingsTab();
+    };
+});
+
+document.getElementById('wWifiBtn').onclick = () => { if (!state.editMode) { state.wifi = !state.wifi; applyAll(); } };
+document.getElementById('wBtBtn').onclick = () => { if (!state.editMode) { state.bt = !state.bt; applyAll(); } };
+document.getElementById('ccWifi').onclick = () => { state.wifi = !state.wifi; applyAll(); };
+document.getElementById('ccBt').onclick = () => { state.bt = !state.bt; applyAll(); };
+document.getElementById('ccThemeBtn').onclick = () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; applyAll(); };
+document.getElementById('ccSettingsBtn').onclick = () => { openModal(settingsModal); renderSettingsTab(); };
+document.getElementById('ccEditBtn').onclick = () => enterEditMode();
+document.getElementById('ccPowerBtn').onclick = () => openModal(powerModal);
+
+document.getElementById('mediaPlayBtn').onclick = () => {
+    if (state.editMode) return;
+    state.playing = !state.playing;
+    document.querySelector('#mediaPlayBtn img').setAttribute('data-svg', state.playing ? 'pause' : 'play');
+    updateSvgIcons();
+};
+
+const tracks = ['Ночной импульс', 'Жидкое стекло', 'Светлый горизонт'];
+let trackIdx = 0;
+document.getElementById('mediaNextBtn').onclick = () => {
+    if (state.editMode) return;
+    trackIdx = (trackIdx + 1) % tracks.length;
+    document.getElementById('mediaTitle').textContent = tracks[trackIdx];
+};
+
+document.querySelectorAll('#ccPowerChips .chip').forEach(c => {
+    c.onclick = () => {
+        state.powerProfile = c.getAttribute('data-prof');
+        document.querySelectorAll('#ccPowerChips .chip').forEach(x => x.classList.toggle('active', x === c));
+    };
+});
+
+document.querySelectorAll('#ccScaleChips .chip').forEach(c => {
+    c.onclick = () => {
+        state.scale = c.getAttribute('data-sc');
+        document.querySelectorAll('#ccScaleChips .chip').forEach(x => x.classList.toggle('active', x === c));
+    };
+});
+
+function bindVerticalSlider(elId, key, minVal) {
+    const el = document.getElementById(elId);
+    let dragging = false;
+    const setFromEvent = (e) => {
+        const rect = el.getBoundingClientRect();
+        const ratio = 1 - Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+        state[key] = Math.max(minVal, Math.min(100, Math.round(ratio * 100)));
+        applyAll();
+    };
+    el.addEventListener('pointerdown', e => { dragging = true; el.setPointerCapture(e.pointerId); setFromEvent(e); });
+    el.addEventListener('pointermove', e => { if (dragging) setFromEvent(e); });
+    el.addEventListener('pointerup', () => { dragging = false; });
+}
+bindVerticalSlider('volSlider', 'volume', 0);
+(function() {
+    const el = document.getElementById('briSlider');
+    let dragging = false;
+    const setFromEvent = (e) => {
+        const rect = el.getBoundingClientRect();
+        const ratio = 1 - Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+        const eff = state.deviceMode === 'auto' ? state.detectedDevice : state.deviceMode;
+        const key = eff === 'laptop' ? 'brightness' : 'mic';
+        state[key] = Math.max(eff === 'laptop' ? 10 : 0, Math.min(100, Math.round(ratio * 100)));
+        applyAll();
+    };
+    el.addEventListener('pointerdown', e => { dragging = true; el.setPointerCapture(e.pointerId); setFromEvent(e); });
+    el.addEventListener('pointermove', e => { if (dragging) setFromEvent(e); });
+    el.addEventListener('pointerup', () => { dragging = false; });
+})();
+
+document.querySelectorAll('.widget').forEach(el => {
+    const wid = el.getAttribute('data-wid');
+    let startX = 0, startY = 0, origX = 0, origY = 0, dragging = false;
+    el.addEventListener('pointerdown', e => {
+        if (!state.editMode) return;
+        dragging = true;
+        el.classList.add('dragging');
+        el.setPointerCapture(e.pointerId);
+        startX = e.clientX;
+        startY = e.clientY;
+        origX = state.widgets[wid].x;
+        origY = state.widgets[wid].y;
+    });
+    el.addEventListener('pointermove', e => {
+        if (!dragging) return;
+        const nx = Math.max(16, Math.min(window.innerWidth - 140, Math.round((origX + e.clientX - startX) / 16) * 16));
+        const ny = Math.max(56, Math.min(window.innerHeight - 130, Math.round((origY + e.clientY - startY) / 16) * 16));
+        state.widgets[wid].x = nx;
+        state.widgets[wid].y = ny;
+        el.style.left = `${nx}px`;
+        el.style.top = `${ny}px`;
+    });
+    el.addEventListener('pointerup', () => {
+        dragging = false;
+        el.classList.remove('dragging');
+    });
+});
+
+[ccModal, settingsModal, storeModal, ecoModal, vpnModal, aiModal, vmModal, driversModal, powerModal].forEach(m => {
+    m.addEventListener('click', e => { if (e.target === m) closeModals(); });
+});
+
+window.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+        closeModals();
+        if (state.editMode) { state.editMode = false; applyAll(); }
+    } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        if (state.agentEnabled) { openModal(aiModal); renderAi(); }
+    }
+});
+
+const params = new URLSearchParams(window.location.search);
+if (params.get('theme') === 'light') state.theme = 'light';
+if (params.get('wall')) state.wallpaper = params.get('wall');
+if (params.get('device') === 'desktop') {
+    state.detectedDevice = 'desktop';
+    state.deviceMode = 'auto';
+    state.powerProfile = 'perf';
+    document.querySelectorAll('#ccPowerChips .chip').forEach(x => x.classList.toggle('active', x.getAttribute('data-prof') === 'perf'));
+} else if (params.get('device') === 'laptop') {
+    state.detectedDevice = 'laptop';
+    state.deviceMode = 'auto';
+}
+if (params.get('accent')) {
+    const found = ACCENTS.find(a => a.id === params.get('accent'));
+    if (found) state.accent = found;
+}
+if (params.get('preset') && PRESETS[params.get('preset')]) {
+    state.widgets = JSON.parse(JSON.stringify(PRESETS[params.get('preset')]));
+}
+if (params.get('bar')) state.barStyle = params.get('bar');
+if (params.get('barhide') === '1') state.barAutohide = true;
+if (params.get('dock')) state.dockStyle = params.get('dock');
+if (params.get('dockhide') === '1') state.dockAutohide = true;
+if (params.get('wop')) state.widgetOpacity = Number(params.get('wop'));
+if (params.get('wblur')) state.widgetBlur = Number(params.get('wblur'));
+if (params.get('wrad')) state.widgetRadius = Number(params.get('wrad'));
+if (params.get('wsurf')) state.widgetSurface = params.get('wsurf');
+if (params.get('aisilent') === '0') { state.agentSilentMode = false; state.agentShowBarPill = true; state.agentShowDockIcon = true; }
+
+applyAll();
+
+const view = params.get('view');
+if (view === 'edit') {
+    state.widgets = JSON.parse(JSON.stringify(PRESETS.studio));
+    state.editMode = true;
+    applyAll();
+} else if (view === 'cc') {
+    openModal(ccModal);
+} else if (view === 'settings') {
+    state.activeTab = params.get('tab') || 'appearance';
+    openModal(settingsModal);
+    renderSettingsTab();
+} else if (view === 'store') {
+    state.storeCat = params.get('cat') || 'windows';
+    openModal(storeModal);
+    renderStore();
+} else if (view === 'ecosystem') {
+    state.ecoTab = params.get('ecotab') || 'radar';
+    openModal(ecoModal);
+    renderEco();
+} else if (view === 'vpn') {
+    openModal(vpnModal);
+    renderVpn();
+} else if (view === 'ai') {
+    if (params.get('aimode')) state.aiMode = params.get('aimode');
+    openModal(aiModal);
+    renderAi();
+} else if (view === 'vm') {
+    openModal(vmModal);
+    renderVm();
+} else if (view === 'drivers') {
+    openModal(driversModal);
+    renderDrivers();
+} else if (view === 'power') {
+    openModal(powerModal);
+}
+</script>
+</body>
+</html>

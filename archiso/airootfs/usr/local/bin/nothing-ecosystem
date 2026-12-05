@@ -1,0 +1,501 @@
+#!/usr/bin/env python3
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+os.environ.setdefault("GSK_RENDERER", "cairo")
+sys.path.insert(0, "/usr/local/lib/nothingarch")
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, GLib, Gtk
+
+from theme_css import build_gtk_css, load_state, svg_path
+
+ECO_PATH = Path.home() / ".config" / "nothingarch" / "ecosystem.json"
+
+DEFAULT_ECO = {
+    "glyph_pulse": "pulse",
+    "glyph_mirror": False,
+    "shared_clipboard": False,
+    "proximity_unlock": False,
+    "essential_sync": False,
+    "mesh_sync": False,
+    "kdeconnect_enabled": False,
+    "ear_anc": "anc_high",
+    "ear_eq": "balanced",
+    "ear_low_latency": False,
+    "ear_in_ear": True,
+    "ear_dual_conn": True,
+    "ear_bass_level": 3,
+    "watch_notify": False,
+}
+
+
+def probe_real_devices(eco: dict) -> dict:
+    phone = "Не подключён"
+    earbuds = "Не подключены"
+    watch = "Не подключены"
+    try:
+        out = subprocess.check_output(["kdeconnect-cli", "--list-available", "--name-only"], stderr=subprocess.DEVNULL, text=True, timeout=0.6).strip()
+        if out:
+            phone = out.splitlines()[0][:22]
+    except Exception:
+        pass
+    bt_dir = Path("/sys/class/bluetooth")
+    if bt_dir.exists() and any(bt_dir.iterdir()):
+        try:
+            bt = subprocess.check_output(["bluetoothctl", "devices", "Connected"], stderr=subprocess.DEVNULL, text=True, timeout=0.6)
+            for line in bt.splitlines():
+                low = line.lower()
+                name = line.split(" ", 2)[2].strip() if len(line.split(" ", 2)) > 2 else ""
+                if any(k in low for k in ("ear", "buds", "pods", "headphone")):
+                    earbuds = name[:22] or "Подключены"
+                elif any(k in low for k in ("watch", "band", "cmf")):
+                    watch = name[:22] or "Подключены"
+        except Exception:
+            pass
+    mesh = "Активен" if eco.get("mesh_sync", False) else "Выкл"
+    return {"phone": phone, "earbuds": earbuds, "watch": watch, "mesh": mesh}
+
+
+def load_eco() -> dict:
+    merged = dict(DEFAULT_ECO)
+    try:
+        merged.update(json.loads(ECO_PATH.read_text(encoding="utf-8")))
+    except Exception:
+        pass
+    return merged
+
+
+def save_eco(data: dict) -> None:
+    ECO_PATH.parent.mkdir(parents=True, exist_ok=True)
+    ECO_PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def run_bg(cmd: list) -> None:
+    try:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+
+def make_svg(name: str, variant: str, size: int = 18) -> Gtk.Image:
+    p = svg_path(name, variant)
+    img = Gtk.Image.new_from_file(p) if os.path.exists(p) else Gtk.Image()
+    img.set_pixel_size(size)
+    return img
+
+
+class NothingEcosystemApp(Gtk.Application):
+    def __init__(self, initial_tab: str = "radar"):
+        super().__init__(application_id="org.nothingarch.ecosystem")
+        self.state = load_state()
+        self.eco = load_eco()
+        self.active_tab = initial_tab
+        self.css_provider = Gtk.CssProvider()
+        self.window = None
+        self.stack = None
+        self.nav_buttons = {}
+
+    def icon_var(self) -> str:
+        return "dark" if self.state.get("theme") == "light" else "light"
+
+    def do_activate(self):
+        if self.window is not None:
+            self.window.present()
+            return
+
+        self.css_provider.load_from_string(build_gtk_css(self.state))
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(),
+            self.css_provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_USER,
+        )
+
+        self.window = Gtk.ApplicationWindow(application=self)
+        self.window.set_title("Nothing Glyph Connect")
+        self.window.set_default_size(920, 555)
+        self.window.add_css_class("hub-window")
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect("key-pressed", lambda _c, k, _kc, _s: (self.window.close(), True)[1] if k == Gdk.KEY_Escape else False)
+        self.window.add_controller(key_ctrl)
+
+        self.rebuild_ui()
+        self.window.present()
+
+    def rebuild_ui(self) -> None:
+        root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+
+        sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        sidebar.add_css_class("hub-sidebar")
+        sidebar.set_size_request(252, -1)
+
+        brand = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        brand.set_margin_bottom(14)
+        brand.set_margin_start(6)
+        dot = Gtk.Label(label="●")
+        dot.add_css_class("dot-accent")
+        bcol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        bt = Gtk.Label(label="Glyph Connect", xalign=0)
+        bt.add_css_class("w-title")
+        bs = Gtk.Label(label="Устройства и LAN", xalign=0)
+        bs.add_css_class("w-sub")
+        bcol.append(bt)
+        bcol.append(bs)
+        brand.append(dot)
+        brand.append(bcol)
+        sidebar.append(brand)
+
+        tabs = [
+            ("radar", "ecosystem", "Радар устройств"),
+            ("phone", "phone", "Nothing Phone"),
+            ("earbuds", "earbuds", "Nothing Ear / Buds"),
+            ("watch", "watch", "CMF Watch Pro"),
+            ("share", "share", "Общая папка LAN"),
+            ("mesh", "laptop", "NothingArch Mesh"),
+        ]
+        iv = self.icon_var()
+        self.nav_buttons = {}
+        for key, ico, lbl in tabs:
+            btn = Gtk.Button()
+            btn.add_css_class("hub-nav-active" if key == self.active_tab else "hub-nav-btn")
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            row.append(make_svg(ico, iv, 17))
+            row.append(Gtk.Label(label=lbl, xalign=0))
+            btn.set_child(row)
+            btn.connect("clicked", lambda _b, k=key: self.select_tab(k))
+            sidebar.append(btn)
+            self.nav_buttons[key] = btn
+
+        spacer = Gtk.Box()
+        spacer.set_vexpand(True)
+        sidebar.append(spacer)
+
+        pulse_btn = Gtk.Button(label="Послать Glyph-импульс")
+        pulse_btn.add_css_class("cc-chip-on")
+        pulse_btn.connect("clicked", lambda _b: run_bg(["nothing-ear-ctl", "glyph-ping", "Импульс от NothingArch"]))
+        sidebar.append(pulse_btn)
+
+        self.stack = Gtk.Stack()
+        self.stack.set_transition_type(Gtk.StackTransitionType.SLIDE_UP_DOWN)
+        self.stack.set_transition_duration(200)
+        self.stack.set_hexpand(True)
+        self.stack.set_vexpand(True)
+
+        self.stack.add_named(self.wrap_scroll(self.build_radar_page()), "radar")
+        self.stack.add_named(self.wrap_scroll(self.build_phone_page()), "phone")
+        self.stack.add_named(self.wrap_scroll(self.build_earbuds_page()), "earbuds")
+        self.stack.add_named(self.wrap_scroll(self.build_watch_page()), "watch")
+        self.stack.add_named(self.wrap_scroll(self.build_share_page()), "share")
+        self.stack.add_named(self.wrap_scroll(self.build_mesh_page()), "mesh")
+        self.stack.set_visible_child_name(self.active_tab)
+
+        root.append(sidebar)
+        root.append(self.stack)
+        self.window.set_child(root)
+
+    def wrap_scroll(self, w: Gtk.Widget) -> Gtk.ScrolledWindow:
+        sc = Gtk.ScrolledWindow()
+        sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sc.set_hexpand(True)
+        sc.set_vexpand(True)
+        sc.set_child(w)
+        return sc
+
+    def select_tab(self, key: str) -> None:
+        self.active_tab = key
+        if self.stack is not None:
+            self.stack.set_visible_child_name(key)
+        for k, b in self.nav_buttons.items():
+            b.remove_css_class("hub-nav-active")
+            b.remove_css_class("hub-nav-btn")
+            b.add_css_class("hub-nav-active" if k == key else "hub-nav-btn")
+
+    def make_page(self, title: str, sub: str) -> Gtk.Box:
+        b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        b.set_margin_top(22)
+        b.set_margin_bottom(22)
+        b.set_margin_start(24)
+        b.set_margin_end(24)
+        t = Gtk.Label(label=title, xalign=0)
+        t.add_css_class("hub-page-title")
+        s = Gtk.Label(label=sub, xalign=0)
+        s.add_css_class("w-sub")
+        b.append(t)
+        b.append(s)
+        return b
+
+    def make_section(self, kicker: str) -> Gtk.Box:
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        card.add_css_class("hub-section")
+        k = Gtk.Label(label=kicker, xalign=0)
+        k.add_css_class("w-kicker")
+        card.append(k)
+        return card
+
+    def make_toggle_row(self, title: str, sub: str, key: str) -> Gtk.Box:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        col.set_hexpand(True)
+        tl = Gtk.Label(label=title, xalign=0)
+        tl.add_css_class("w-row-text")
+        sl = Gtk.Label(label=sub, xalign=0)
+        sl.add_css_class("w-sub")
+        col.append(tl)
+        col.append(sl)
+        sw = Gtk.Switch()
+        sw.set_valign(Gtk.Align.CENTER)
+        sw.set_active(bool(self.eco.get(key, True)))
+        sw.connect("state-set", lambda _s, act, k=key: self.set_eco_bool(k, act))
+        row.append(col)
+        row.append(sw)
+        return row
+
+    def set_eco_bool(self, key: str, val: bool) -> bool:
+        self.eco[key] = bool(val)
+        save_eco(self.eco)
+        if key == "ear_low_latency":
+            run_bg(["nothing-ear-ctl", "low-latency", "on" if val else "off"])
+        if key in {"mesh_sync", "proximity_unlock", "glyph_mirror", "kdeconnect_enabled"}:
+            run_bg(["nothing-session-daemons"])
+        return False
+
+    def set_eco_val(self, key: str, val: str, cli_cmd: list = None) -> None:
+        self.eco[key] = val
+        save_eco(self.eco)
+        if cli_cmd:
+            run_bg(cli_cmd)
+        self.rebuild_ui()
+
+    def build_radar_page(self) -> Gtk.Box:
+        page = self.make_page("Устройства", "Смартфон, наушники, часы и обмен по локальной сети")
+
+        sec_devs = self.make_section("ПОДКЛЮЧЁННЫЕ УСТРОЙСТВА")
+        grid = Gtk.Grid()
+        grid.set_column_spacing(12)
+        grid.set_row_spacing(12)
+        grid.set_column_homogeneous(True)
+        iv = self.icon_var()
+        live = probe_real_devices(self.eco)
+
+        cards = [
+            ("phone", "Смартфон", "KDE Connect · scrcpy", live["phone"], "phone"),
+            ("earbuds", "Наушники", "Bluetooth · ANC · EQ", live["earbuds"], "earbuds"),
+            ("watch", "Часы", "Bluetooth · Уведомления", live["watch"], "watch"),
+            ("laptop", "Локальная сеть", "Синхронизация темы и заметок", live["mesh"], "mesh"),
+        ]
+        for idx, (ico, title, sub, stat, target_tab) in enumerate(cards):
+            c = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            c.add_css_class("cc-inner-card")
+            top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            top.append(make_svg(ico, iv, 22))
+            tcol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            tcol.set_hexpand(True)
+            tl = Gtk.Label(label=title, xalign=0)
+            tl.add_css_class("w-title")
+            sl = Gtk.Label(label=sub, xalign=0)
+            sl.add_css_class("w-sub")
+            tcol.append(tl)
+            tcol.append(sl)
+            st = Gtk.Label(label=stat)
+            is_off = stat in {"Не подключён", "Не подключены", "Выкл"}
+            st.add_css_class("w-sub" if is_off else "cal-month")
+            top.append(tcol)
+            top.append(st)
+            c.append(top)
+            btn = Gtk.Button(label="Управлять")
+            btn.add_css_class("cc-chip")
+            btn.connect("clicked", lambda _b, t=target_tab: self.select_tab(t))
+            c.append(btn)
+            grid.attach(c, idx % 2, idx // 2, 1, 1)
+        sec_devs.append(grid)
+        page.append(sec_devs)
+
+        sec_glyph = self.make_section("GLYPH И СИНХРОНИЗАЦИЯ")
+        prow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for pid, plbl in (("pulse", "Импульс"), ("beacon", "Маяк"), ("timer", "Таймер"), ("red", "Красный")):
+            b = Gtk.Button(label=plbl)
+            b.add_css_class("cc-chip-on" if self.eco.get("glyph_pulse") == pid else "cc-chip")
+            b.set_hexpand(True)
+            b.connect("clicked", lambda _b, x=pid: self.set_eco_val("glyph_pulse", x))
+            prow.append(b)
+        sec_glyph.append(prow)
+        sec_glyph.append(self.make_toggle_row("Световые уведомления на телефон", "Отправлять сигнал через KDE Connect по завершении задач", "glyph_mirror"))
+        sec_glyph.append(self.make_toggle_row("Синхронизация заметок", "Общие заметки и буфер между устройствами", "essential_sync"))
+        page.append(sec_glyph)
+        return page
+
+    def build_phone_page(self) -> Gtk.Box:
+        page = self.make_page("Смартфон", "Зеркало экрана через scrcpy, общий буфер и KDE Connect")
+
+        sec_mirror = self.make_section("ЭКРАН ТЕЛЕФОНА (SCRCPY)")
+        mh = Gtk.Label(label="Подключите телефон по USB или Wi-Fi ADB для управления экраном с ПК.", xalign=0, wrap=True)
+        mh.add_css_class("w-sub")
+        sec_mirror.append(mh)
+        mrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        m1 = Gtk.Button(label="Открыть экран")
+        m1.add_css_class("cc-chip-on")
+        m1.set_hexpand(True)
+        m1.connect("clicked", lambda _b: run_bg(["nothing-phone-mirror", "start"]))
+        m2 = Gtk.Button(label="Выключить экран телефона")
+        m2.add_css_class("cc-chip")
+        m2.connect("clicked", lambda _b: run_bg(["nothing-phone-mirror", "start", "--screen-off"]))
+        m3 = Gtk.Button(label="Wi-Fi ADB")
+        m3.add_css_class("cc-chip")
+        m3.connect("clicked", lambda _b: run_bg(["nothing-phone-mirror", "wireless"]))
+        mrow.append(m1)
+        mrow.append(m2)
+        mrow.append(m3)
+        sec_mirror.append(mrow)
+        page.append(sec_mirror)
+
+        sec_act = self.make_section("ДЕЙСТВИЯ")
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for lbl, cmd in (
+            ("Найти телефон", ["nothing-ear-ctl", "ring-phone"]),
+            ("Сигнал на телефон", ["nothing-ear-ctl", "glyph-ping", "Сигнал с ПК"]),
+            ("KDE Connect", ["kdeconnect-app"]),
+        ):
+            b = Gtk.Button(label=lbl)
+            b.add_css_class("cc-chip")
+            b.set_hexpand(True)
+            b.connect("clicked", lambda _b, c=cmd: run_bg(c))
+            row.append(b)
+        sec_act.append(row)
+        page.append(sec_act)
+
+        sec_sync = self.make_section("СЛУЖБЫ")
+        sec_sync.append(self.make_toggle_row("Служба KDE Connect в фоне", "Включайте, если используете сопряжение с телефоном", "kdeconnect_enabled"))
+        sec_sync.append(self.make_toggle_row("Общий буфер обмена", "Передача текста между телефоном и ПК", "shared_clipboard"))
+        sec_sync.append(self.make_toggle_row("Разблокировка по близости", "Автоматическая разблокировка экрана по Bluetooth", "proximity_unlock"))
+        page.append(sec_sync)
+        return page
+
+    def build_earbuds_page(self) -> Gtk.Box:
+        page = self.make_page("Nothing Ear / CMF Buds", "Шумоподавление ANC, эквалайзер и режим низкой задержки")
+
+        sec_anc = self.make_section("ШУМОПОДАВЛЕНИЕ (ACTIVE NOISE CANCELLATION)")
+        arow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for aid, albl in (("anc_high", "ANC Высокое"), ("anc_adapt", "Адаптивное"), ("transparency", "Прозрачность"), ("off", "Выкл")):
+            b = Gtk.Button(label=albl)
+            b.add_css_class("cc-chip-on" if self.eco.get("ear_anc") == aid else "cc-chip")
+            b.set_hexpand(True)
+            b.connect("clicked", lambda _b, x=aid: self.set_eco_val("ear_anc", x, ["nothing-ear-ctl", "anc", x]))
+            arow.append(b)
+        sec_anc.append(arow)
+        page.append(sec_anc)
+
+        sec_eq = self.make_section("ФИРМЕННЫЙ ЭКВАЛАЙЗЕР NOTHING X")
+        erow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for eid, elbl in (("balanced", "Сбалансированный"), ("bass", "Больше баса"), ("voice", "Вокал"), ("treble", "Студия")):
+            b = Gtk.Button(label=elbl)
+            b.add_css_class("cc-chip-on" if self.eco.get("ear_eq") == eid else "cc-chip")
+            b.set_hexpand(True)
+            b.connect("clicked", lambda _b, x=eid: self.set_eco_val("ear_eq", x, ["nothing-ear-ctl", "eq", x]))
+            erow.append(b)
+        sec_eq.append(erow)
+        page.append(sec_eq)
+
+        sec_feat = self.make_section("УМНЫЕ ФУНКЦИИ НАУШНИКОВ")
+        sec_feat.append(self.make_toggle_row("Игровой режим низкой задержки (Low Latency)", "Минимальная задержка звука в играх и видео на Linux", "ear_low_latency"))
+        sec_feat.append(self.make_toggle_row("Dual Connection (Phone ↔ NothingArch)", "Автоматическое переключение звука при звонке на Nothing Phone", "ear_dual_conn"))
+        sec_feat.append(self.make_toggle_row("Обнаружение в ухе (In-Ear Detection)", "Автопауза медиаплеера при снятии наушника", "ear_in_ear"))
+        page.append(sec_feat)
+        return page
+
+    def build_watch_page(self) -> Gtk.Box:
+        page = self.make_page("Часы CMF Watch", "Уведомления на часы и разблокировка по Bluetooth")
+        sec = self.make_section("НАСТРОЙКИ ЧАСОВ")
+        sec.append(self.make_toggle_row("Уведомления на часы", "Передавать уведомления ПК на часы", "watch_notify"))
+        sec.append(self.make_toggle_row("Разблокировка по близости", "Снимать блокировку экрана, когда часы рядом", "proximity_unlock"))
+        btn = Gtk.Button(label="Открыть Bluetooth-менеджер")
+        btn.add_css_class("cc-chip")
+        btn.connect("clicked", lambda _b: run_bg(["blueman-manager"]))
+        sec.append(btn)
+        page.append(sec)
+        return page
+
+    def build_share_page(self) -> Gtk.Box:
+        info = {"running": False, "url": "http://192.168.1.10:8090", "folder": str(Path.home() / "Общая папка"), "files_count": 0}
+        try:
+            out = subprocess.check_output(["nothing-lan-share", "status"], text=True, timeout=1.5)
+            info.update(json.loads(out))
+        except Exception:
+            pass
+
+        page = self.make_page("Общая папка (LAN)", "Доступ к файлам по Wi-Fi через браузер")
+
+        sec_st = self.make_section("СЕРВЕР")
+        st_lbl = Gtk.Label(
+            label=f"Статус: {'Активна · ' + info['url'] if info['running'] else 'Остановлена'}  |  Папка: {info['folder']} ({info['files_count']})",
+            xalign=0,
+            wrap=True,
+        )
+        st_lbl.add_css_class("w-row-text")
+        sec_st.append(st_lbl)
+
+        brow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        toggle_btn = Gtk.Button(label="Остановить" if info["running"] else "Запустить доступ по Wi-Fi")
+        toggle_btn.add_css_class("cc-chip" if info["running"] else "cc-chip-on")
+        toggle_btn.set_hexpand(True)
+        toggle_btn.connect("clicked", lambda _b: self.toggle_lan_share(not info["running"]))
+        open_btn = Gtk.Button(label="Открыть папку")
+        open_btn.add_css_class("cc-chip")
+        open_btn.connect("clicked", lambda _b: run_bg(["nothing-lan-share", "open"]))
+        brow.append(toggle_btn)
+        brow.append(open_btn)
+        sec_st.append(brow)
+        page.append(sec_st)
+
+        sec_opt = self.make_section("ДОСТУП")
+        sec_opt.append(self.make_toggle_row("Разрешить загрузку файлов", "Устройства в сети смогут загружать файлы в папку", "lan_share_upload"))
+        pin_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        pin_entry = Gtk.Entry()
+        pin_entry.set_placeholder_text("PIN-код (пусто — без пароля)")
+        pin_entry.set_text(str(self.eco.get("lan_share_pin", "")))
+        pin_entry.set_hexpand(True)
+        pin_btn = Gtk.Button(label="Сохранить PIN")
+        pin_btn.add_css_class("cc-chip")
+        pin_btn.connect("clicked", lambda _b: self.save_lan_pin(pin_entry.get_text()))
+        pin_row.append(pin_entry)
+        pin_row.append(pin_btn)
+        sec_opt.append(pin_row)
+        page.append(sec_opt)
+        return page
+
+    def toggle_lan_share(self, start: bool) -> None:
+        subprocess.run(["nothing-lan-share", "start" if start else "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.rebuild_ui()
+
+    def save_lan_pin(self, pin: str) -> None:
+        self.eco["lan_share_pin"] = pin.strip()
+        save_eco(self.eco)
+        subprocess.run(["nothing-lan-share", "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["nothing-lan-share", "start"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.rebuild_ui()
+
+    def build_mesh_page(self) -> Gtk.Box:
+        page = self.make_page("Локальная сеть (Mesh)", "Синхронизация темы и заметок между ПК в одной сети")
+        sec = self.make_section("СИНХРОНИЗАЦИЯ")
+        sec.append(self.make_toggle_row("Включить NothingArch Mesh", "Запускает фоновую службу поиска других ПК в LAN", "mesh_sync"))
+        sec.append(self.make_toggle_row("Синхронизация заметок", "Общие заметки на рабочем столе", "essential_sync"))
+        page.append(sec)
+        return page
+
+
+def main() -> None:
+    tab = "radar"
+    if len(sys.argv) > 1 and sys.argv[1].startswith("--tab="):
+        tab = sys.argv[1].split("=", 1)[1]
+    app = NothingEcosystemApp(initial_tab=tab)
+    app.run([])
+
+
+if __name__ == "__main__":
+    main()

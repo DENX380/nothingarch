@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+os.environ.setdefault("GSK_RENDERER", "cairo")
+sys.path.insert(0, "/usr/local/lib/nothingarch")
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, Gio, GLib, Gtk
+
+from theme_css import build_gtk_css, load_state, svg_path
+
+VM_ROOT = Path.home() / "NothingVMs"
+VM_INDEX = VM_ROOT / "vms.json"
+
+TEMPLATES = [
+    ("win11", "Windows 11 Pro (UEFI + TPM 2.0)", 4, 8, 64),
+    ("linux", "Linux (UEFI + 3D VirGL)", 4, 4, 32),
+    ("sandbox", "Быстрая песочница Live ISO", 2, 4, 0),
+]
+
+
+def load_vms() -> list:
+    try:
+        return json.loads(VM_INDEX.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+
+
+def save_vms(vms: list) -> None:
+    VM_ROOT.mkdir(parents=True, exist_ok=True)
+    VM_INDEX.write_text(json.dumps(vms, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def has_kvm() -> bool:
+    return Path("/dev/kvm").exists()
+
+
+def find_ovmf() -> str:
+    for p in (
+        "/usr/share/edk2/x64/OVMF_CODE.4m.fd",
+        "/usr/share/edk2-ovmf/x64/OVMF_CODE.fd",
+        "/usr/share/OVMF/OVMF_CODE.fd",
+    ):
+        if Path(p).exists():
+            return p
+    return ""
+
+
+def make_svg(name: str, variant: str, size: int = 18) -> Gtk.Image:
+    p = svg_path(name, variant)
+    img = Gtk.Image.new_from_file(p) if os.path.exists(p) else Gtk.Image()
+    img.set_pixel_size(size)
+    return img
+
+
+class NothingVmApp(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="org.nothingarch.vm")
+        self.state = load_state()
+        self.vms = load_vms()
+        self.css_provider = Gtk.CssProvider()
+        self.window = None
+        self.active_tab = "list"
+        self.new_iso = ""
+        self.new_tpl = "win11"
+        self.new_cpu = 4
+        self.new_ram = 8
+        self.new_disk = 64
+        self.new_gl = True
+        self.status_msg = "KVM аппаратная виртуализация активна" if has_kvm() else "QEMU готов (KVM недоступен внутри ВМ)"
+
+    def do_activate(self):
+        if self.window is not None:
+            self.window.present()
+            return
+        self.css_provider.load_from_string(build_gtk_css(self.state))
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(),
+            self.css_provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_USER,
+        )
+        self.window = Gtk.ApplicationWindow(application=self)
+        self.window.set_title("Nothing VM Studio (KVM / QEMU)")
+        self.window.set_default_size(920, 555)
+        self.window.add_css_class("hub-window")
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect("key-pressed", lambda _c, k, _kc, _s: (self.window.close(), True)[1] if k == Gdk.KEY_Escape else False)
+        self.window.add_controller(key_ctrl)
+        self.rebuild_ui()
+        self.window.present()
+
+    def rebuild_ui(self):
+        root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+
+        side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        side.add_css_class("hub-sidebar")
+        side.set_size_request(252, -1)
+
+        brand = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        brand.append(make_svg("vm", "red", 24))
+        bcol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        bt = Gtk.Label(label="VM Studio", xalign=0)
+        bt.add_css_class("w-title")
+        bs = Gtk.Label(label="Встроенный KVM / QEMU", xalign=0)
+        bs.add_css_class("w-sub")
+        bcol.append(bt)
+        bcol.append(bs)
+        brand.append(bcol)
+        side.append(brand)
+
+        iv = "dark" if self.state.get("theme", "dark") == "light" else "light"
+        for key, ico, lbl in (("list", "vm", "Мои виртуальные машины"), ("create", "plus", "Создать новую ВМ")):
+            b = Gtk.Button()
+            b.add_css_class("hub-nav-active" if self.active_tab == key else "hub-nav-btn")
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            row.append(make_svg(ico, "red" if self.active_tab == key else iv, 16))
+            row.append(Gtk.Label(label=lbl, xalign=0))
+            b.set_child(row)
+            b.connect("clicked", lambda _b, k=key: self.switch_tab(k))
+            side.append(b)
+
+        sp = Gtk.Box()
+        sp.set_vexpand(True)
+        side.append(sp)
+
+        quick_btn = Gtk.Button(label="+ Новая виртуальная машина")
+        quick_btn.add_css_class("cc-chip-on")
+        quick_btn.connect("clicked", lambda _b: self.switch_tab("create"))
+        side.append(quick_btn)
+
+        main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        main.set_hexpand(True)
+        main.set_margin_top(20)
+        main.set_margin_bottom(18)
+        main.set_margin_start(22)
+        main.set_margin_end(22)
+
+        if self.active_tab == "list":
+            t = Gtk.Label(label="Виртуальные машины", xalign=0)
+            t.add_css_class("hub-page-title")
+            s = Gtk.Label(label=self.status_msg, xalign=0)
+            s.add_css_class("w-sub")
+            main.append(t)
+            main.append(s)
+
+            if not self.vms:
+                empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+                empty.add_css_class("hub-section")
+                el = Gtk.Label(label="Список пуст. Создайте машину Windows или Linux из шаблона.", xalign=0, wrap=True)
+                el.add_css_class("w-row-text")
+                cb = Gtk.Button(label="Создать первую ВМ")
+                cb.add_css_class("cc-chip-on")
+                cb.connect("clicked", lambda _b: self.switch_tab("create"))
+                empty.append(el)
+                empty.append(cb)
+                main.append(empty)
+            else:
+                for vm in self.vms:
+                    card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+                    card.add_css_class("hub-section")
+                    info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+                    info.set_hexpand(True)
+                    nl = Gtk.Label(label=vm["name"], xalign=0)
+                    nl.add_css_class("w-title")
+                    dl = Gtk.Label(label=f"{vm['cpu']} ядер • {vm['ram']} ГБ ОЗУ • Диск {vm['disk']} ГБ • {'VirGL 3D' if vm.get('gl') else 'Стандарт'}", xalign=0)
+                    dl.add_css_class("w-sub")
+                    info.append(nl)
+                    info.append(dl)
+                    run_btn = Gtk.Button(label="Запустить")
+                    run_btn.add_css_class("cc-chip-on")
+                    run_btn.connect("clicked", lambda _b, item=vm: self.launch_vm(item))
+                    del_btn = Gtk.Button(label="Удалить")
+                    del_btn.add_css_class("cc-chip")
+                    del_btn.connect("clicked", lambda _b, item=vm: self.delete_vm(item))
+                    card.append(info)
+                    card.append(run_btn)
+                    card.append(del_btn)
+                    main.append(card)
+        else:
+            t = Gtk.Label(label="Создание новой виртуальной машины", xalign=0)
+            t.add_css_class("hub-page-title")
+            main.append(t)
+
+            sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            sec.add_css_class("hub-section")
+            name_e = Gtk.Entry()
+            name_e.set_text("Windows 11 Pro" if self.new_tpl == "win11" else "Linux Sandbox")
+            sec.append(name_e)
+
+            trow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            for tid, tlbl, tc, tr, td in TEMPLATES:
+                b = Gtk.Button(label=tlbl)
+                b.add_css_class("cc-chip-on" if self.new_tpl == tid else "cc-chip")
+                b.set_hexpand(True)
+                b.connect("clicked", lambda _b, x=tid, c=tc, r=tr, d=td: self.pick_template(x, c, r, d))
+                trow.append(b)
+            sec.append(trow)
+
+            irow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            iso_lbl = Gtk.Label(label=Path(self.new_iso).name if self.new_iso else "ISO-образ не выбран", xalign=0)
+            iso_lbl.add_css_class("w-row-text")
+            iso_lbl.set_hexpand(True)
+            iso_btn = Gtk.Button(label="Выбрать .ISO...")
+            iso_btn.add_css_class("cc-chip")
+            iso_btn.connect("clicked", lambda _b: self.pick_iso())
+            irow.append(iso_lbl)
+            irow.append(iso_btn)
+            sec.append(irow)
+
+            res_lbl = Gtk.Label(label=f"Ресурсы: {self.new_cpu} vCPU • {self.new_ram} ГБ ОЗУ • {self.new_disk} ГБ QCOW2 • 3D VirGL", xalign=0)
+            res_lbl.add_css_class("w-sub")
+            sec.append(res_lbl)
+
+            c_btn = Gtk.Button(label="Создать и запустить виртуальную машину")
+            c_btn.add_css_class("cc-chip-on")
+            c_btn.connect("clicked", lambda _b: self.create_vm(name_e.get_text().strip() or "NothingVM"))
+            sec.append(c_btn)
+            main.append(sec)
+
+        root.append(side)
+        root.append(main)
+        self.window.set_child(root)
+
+    def switch_tab(self, tab: str):
+        self.active_tab = tab
+        self.rebuild_ui()
+
+    def pick_template(self, tid: str, cpu: int, ram: int, disk: int):
+        self.new_tpl = tid
+        self.new_cpu = cpu
+        self.new_ram = ram
+        self.new_disk = disk
+        self.rebuild_ui()
+
+    def pick_iso(self):
+        dlg = Gtk.FileDialog()
+        dlg.set_title("Выберите ISO-образ ОС")
+
+        def _done(d, res):
+            try:
+                f = d.open_finish(res)
+                if f:
+                    self.new_iso = f.get_path()
+                    self.rebuild_ui()
+            except Exception:
+                pass
+
+        dlg.open(self.window, None, _done)
+
+    def create_vm(self, name: str):
+        VM_ROOT.mkdir(parents=True, exist_ok=True)
+        slug = "".join(c if c.isalnum() or c in "-_" else "_" for c in name)
+        disk_path = ""
+        if self.new_disk > 0:
+            disk_path = str(VM_ROOT / f"{slug}.qcow2")
+            if not Path(disk_path).exists():
+                subprocess.run(["qemu-img", "create", "-f", "qcow2", disk_path, f"{self.new_disk}G"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        vm = {
+            "id": slug,
+            "name": name,
+            "template": self.new_tpl,
+            "cpu": self.new_cpu,
+            "ram": self.new_ram,
+            "disk": self.new_disk,
+            "disk_path": disk_path,
+            "iso": self.new_iso,
+            "gl": self.new_gl,
+        }
+        self.vms.append(vm)
+        save_vms(self.vms)
+        self.active_tab = "list"
+        self.launch_vm(vm)
+        self.rebuild_ui()
+
+    def delete_vm(self, vm: dict):
+        self.vms = [x for x in self.vms if x["id"] != vm["id"]]
+        save_vms(self.vms)
+        self.rebuild_ui()
+
+    def launch_vm(self, vm: dict):
+        cmd = [
+            "qemu-system-x86_64",
+            "-name", f"NothingVM - {vm['name']}",
+            "-m", f"{int(vm['ram']) * 1024}",
+            "-smp", str(vm["cpu"]),
+            "-cpu", "host" if has_kvm() else "max",
+            "-device", "virtio-vga-gl" if vm.get("gl") else "virtio-vga",
+            "-display", "gtk,gl=on" if vm.get("gl") else "gtk",
+            "-usb", "-device", "usb-tablet",
+            "-nic", "user,model=virtio-net-pci",
+        ]
+        if has_kvm():
+            cmd.extend(["-enable-kvm"])
+        ovmf = find_ovmf()
+        if ovmf:
+            cmd.extend(["-drive", f"if=pflash,format=raw,readonly=on,file={ovmf}"])
+        if vm.get("disk_path") and Path(vm["disk_path"]).exists():
+            cmd.extend(["-drive", f"file={vm['disk_path']},format=qcow2,if=virtio"])
+        if vm.get("iso") and Path(vm["iso"]).exists():
+            cmd.extend(["-cdrom", vm["iso"], "-boot", "d"])
+        try:
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.status_msg = f"Запущена ВМ: {vm['name']}"
+        except Exception as exc:
+            self.status_msg = f"Ошибка запуска QEMU: {exc}"
+
+
+def main() -> None:
+    app = NothingVmApp()
+    app.run([])
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,9 @@
+NAME="NothingArch"
+PRETTY_NAME="NothingArch 3.5"
+ID=nothingarch
+ID_LIKE=arch
+BUILD_ID=rolling
+VERSION_ID="3.5"
+ANSI_COLOR="38;2;215;25;33"
+HOME_URL="https://github.com/nothingarch"
+LOGO=nothingarch-logo

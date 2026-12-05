@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Nothing VM Studio
+Name[en]=Nothing VM Studio
+Comment=Встроенная виртуальная машина KVM / QEMU для Windows 11 и Linux
+Exec=nothing-vm
+Icon=/usr/share/icons/nothingarch/nothingarch-logo.svg
+Terminal=false
+Categories=System;Emulator;
+Keywords=vm;kvm;qemu;windows;virtual;виртуальная машина;
+StartupWMClass=org.nothingarch.vm

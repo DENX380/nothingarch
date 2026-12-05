@@ -1,0 +1,6 @@
+@define-color bg_surface rgba(16, 18, 24, 0.76);
+@define-color bg_elevated rgba(255, 255, 255, 0.10);
+@define-color border_color rgba(255, 255, 255, 0.22);
+@define-color fg_primary #ffffff;
+@define-color fg_secondary #a8adb8;
+@define-color accent_red #d71921;

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ -d /run/archiso ]]; then
+    if id live >/dev/null 2>&1; then
+        for grp in wheel video audio input storage optical network; do
+            getent group "$grp" >/dev/null 2>&1 && usermod -aG "$grp" live || true
+        done
+        mkdir -p /home/live
+        if [[ ! -f /home/live/.nothingarch-initialized ]]; then
+            cp -a /etc/skel/. /home/live/
+            chown -R live:live /home/live
+            touch /home/live/.nothingarch-initialized
+        fi
+        printf 'live:nothing\nroot:nothing\n' | chpasswd || true
+    fi
+fi
+
+if ! locale -a 2>/dev/null | grep -qi 'ru_ru'; then
+    locale-gen >/dev/null 2>&1 || true
+fi
+
+if systemd-detect-virt -q 2>/dev/null; then
+    mkdir -p /etc/environment.d
+    cat > /etc/environment.d/90-nothingarch-vm.conf <<'EOF'
+WLR_NO_HARDWARE_CURSORS=1
+WLR_RENDERER_ALLOW_SOFTWARE=1
+EOF
+fi
+
+fc-cache -f >/dev/null 2>&1 || true

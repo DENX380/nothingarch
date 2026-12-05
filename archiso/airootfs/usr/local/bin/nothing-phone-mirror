@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CMD="${1:-start}"
+shift || true
+
+notify() {
+    command -v notify-send >/dev/null 2>&1 && notify-send "Nothing Phone Mirror" "$1" || true
+}
+
+get_usb_serial() {
+    adb devices 2>/dev/null | awk 'NR>1 && $2=="device" && $1 !~ /:/ {print $1; exit}'
+}
+
+get_any_serial() {
+    adb devices 2>/dev/null | awk 'NR>1 && $2=="device" {print $1; exit}'
+}
+
+switch_to_wifi() {
+    local ser ip
+    ser="$(get_usb_serial)"
+    if [[ -z "$ser" ]]; then
+        notify "Подключите Nothing Phone по USB для первоначальной привязки Wi-Fi ADB"
+        exit 1
+    fi
+    ip="$(adb -s "$ser" shell ip route 2>/dev/null | awk '/src /{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}')"
+    if [[ -z "$ip" ]]; then
+        notify "Не удалось определить Wi-Fi IP телефона"
+        exit 1
+    fi
+    adb -s "$ser" tcpip 5555 >/dev/null 2>&1 || true
+    sleep 1.2
+    adb connect "${ip}:5555" >/dev/null 2>&1 || true
+    notify "Беспроводное зеркалирование готово (${ip}:5555). Кабель можно отключить."
+}
+
+case "$CMD" in
+    status)
+        SER="$(get_any_serial || true)"
+        if [[ -n "$SER" ]]; then
+            MODEL="$(adb -s "$SER" shell getprop ro.product.model 2>/dev/null | tr -d '\r' || echo 'Nothing Phone')"
+            printf '{"connected":true,"serial":"%s","model":"%s","wireless":%s}\n' \
+                "$SER" "$MODEL" "$([[ "$SER" == *:* ]] && echo true || echo false)"
+        else
+            printf '{"connected":false,"serial":"","model":"","wireless":false}\n'
+        fi
+        ;;
+    wireless)
+        switch_to_wifi
+        ;;
+    connect)
+        TARGET="${1:-}"
+        [[ -z "$TARGET" ]] && exit 1
+        adb connect "$TARGET" >/dev/null 2>&1 || true
+        ;;
+    start)
+        if ! command -v scrcpy >/dev/null 2>&1; then
+            notify "Пакет scrcpy не установлен"
+            exit 1
+        fi
+        ARGS=(
+            --window-title="Nothing Phone Mirror"
+            --max-fps=60
+            --video-bit-rate=12M
+            --stay-awake
+            --keyboard=uhid
+            --mouse=uhid
+        )
+        for flag in "$@"; do
+            case "$flag" in
+                --screen-off) ARGS+=(--turn-screen-off) ;;
+                --no-audio) ARGS+=(--no-audio) ;;
+                --wireless) switch_to_wifi || true ;;
+            esac
+        done
+        SER="$(get_any_serial || true)"
+        if [[ -z "$SER" ]]; then
+            notify "Телефон не найден. Подключите Nothing Phone по USB и включите Отладку по USB."
+            exit 1
+        fi
+        exec scrcpy -s "$SER" "${ARGS[@]}"
+        ;;
+    *)
+        printf 'Использование: nothing-phone-mirror {start [--screen-off] [--no-audio] [--wireless]|wireless|connect <ip:5555>|status}\n' >&2
+        exit 1
+        ;;
+esac

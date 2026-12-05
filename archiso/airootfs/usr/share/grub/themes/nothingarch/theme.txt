@@ -1,0 +1,51 @@
+desktop-image: "background.png"
+desktop-color: "#000000"
+title-text: ""
+terminal-font: "Fixed Regular 14"
+terminal-left: "7%"
+terminal-top: "26%"
+terminal-width: "44%"
+terminal-height: "50%"
+terminal-border: "0"
+
++ boot_menu {
+    left = 7%
+    top = 26%
+    width = 44%
+    height = 50%
+    item_font = "Doto Bold 20"
+    item_color = "#8e9099"
+    selected_item_font = "Doto Bold 20"
+    selected_item_color = "#ffffff"
+    item_height = 52
+    item_padding = 14
+    item_spacing = 10
+    icon_width = 0
+    icon_height = 0
+    selected_item_pixmap_style = "select_*.png"
+    scrollbar = false
+}
+
++ progress_bar {
+    id = "__timeout__"
+    left = 7%
+    top = 81%
+    width = 44%
+    height = 8
+    show_text = false
+    bg_color = "#1b1c20"
+    fg_color = "#d71921"
+    border_color = "#2c2e33"
+}
+
++ label {
+    id = "__timeout__"
+    left = 7%
+    top = 77%
+    width = 44%
+    height = 24
+    align = "left"
+    color = "#8e9099"
+    font = "Doto Bold 15"
+    text = "BOOTING IN %d SECONDS..."
+}

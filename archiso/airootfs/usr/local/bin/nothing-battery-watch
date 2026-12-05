@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+find_battery() {
+    for d in /sys/class/power_supply/BAT*; do
+        [[ -f "$d/capacity" ]] && { echo "$d"; return 0; }
+    done
+    return 1
+}
+
+if [[ "${1:-}" == "limit" && -n "${2:-}" ]]; then
+    BAT="$(find_battery || true)"
+    if [[ -n "$BAT" && -w "$BAT/charge_control_end_threshold" ]]; then
+        echo "$2" > "$BAT/charge_control_end_threshold"
+        notify-send "Защита батареи" "Лимит заряда установлен на ${2}%." 2>/dev/null || true
+        exit 0
+    fi
+    printf 'Прошивка ноутбука не поддерживает аппаратный лимит заряда.\n' >&2
+    exit 1
+fi
+
+BAT="$(find_battery || true)"
+[[ -z "$BAT" ]] && exit 0
+
+LAST_STATUS="$(cat "$BAT/status" 2>/dev/null || echo Unknown)"
+WARNED_20=0
+WARNED_10=0
+
+while true; do
+    sleep 10
+    [[ ! -f "$BAT/capacity" ]] && continue
+    CAP="$(cat "$BAT/capacity" 2>/dev/null || echo 100)"
+    STATUS="$(cat "$BAT/status" 2>/dev/null || echo Unknown)"
+
+    if [[ "$STATUS" != "$LAST_STATUS" ]]; then
+        if [[ "$STATUS" == "Charging" ]]; then
+            notify-send "Питание подключено" "Зарядка батареи (${CAP}%)" 2>/dev/null || true
+            WARNED_20=0
+            WARNED_10=0
+        fi
+        LAST_STATUS="$STATUS"
+    fi
+
+    if [[ "$STATUS" == "Discharging" ]]; then
+        if [[ "$CAP" -le 10 && "$WARNED_10" -eq 0 ]]; then
+            WARNED_10=1
+            nothing-power-profile power-saver || true
+            notify-send -u critical "Критический заряд (${CAP}%)" "Подключите зарядное устройство. Включён режим Эко." 2>/dev/null || true
+        elif [[ "$CAP" -le 20 && "$WARNED_20" -eq 0 ]]; then
+            WARNED_20=1
+            nothing-power-profile power-saver || true
+            notify-send -u normal "Низкий заряд (${CAP}%)" "Автоматически включён режим энергосбережения." 2>/dev/null || true
+        fi
+    fi
+done

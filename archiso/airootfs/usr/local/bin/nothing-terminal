@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+TITLE=""
+APP_ID=""
+EXEC_ARGS=()
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --title|-T)
+            TITLE="${2:-}"
+            shift 2
+            ;;
+        --class|--app-id)
+            APP_ID="${2:-}"
+            shift 2
+            ;;
+        -e)
+            shift
+            EXEC_ARGS=("$@")
+            break
+            ;;
+        *)
+            EXEC_ARGS=("$@")
+            break
+            ;;
+    esac
+done
+
+if [[ ${#EXEC_ARGS[@]} -eq 0 ]]; then
+    [[ ! -w "$PWD" ]] && cd "$HOME" 2>/dev/null || true
+    if [[ -x /usr/bin/zsh ]]; then
+        export SHELL=/usr/bin/zsh
+    fi
+fi
+
+if command -v foot >/dev/null 2>&1; then
+    CMD=(foot)
+    [[ -n "$TITLE" ]] && CMD+=(-T "$TITLE")
+    [[ -n "$APP_ID" ]] && CMD+=(-a "$APP_ID")
+    [[ ${#EXEC_ARGS[@]} -gt 0 ]] && CMD+=("${EXEC_ARGS[@]}")
+    exec "${CMD[@]}"
+fi
+
+CMD=(kitty)
+[[ -n "$TITLE" ]] && CMD+=(--title "$TITLE")
+[[ -n "$APP_ID" ]] && CMD+=(--class "$APP_ID")
+[[ ${#EXEC_ARGS[@]} -gt 0 ]] && CMD+=(-e "${EXEC_ARGS[@]}")
+exec "${CMD[@]}"

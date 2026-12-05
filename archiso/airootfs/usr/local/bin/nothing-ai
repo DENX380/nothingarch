@@ -1,0 +1,826 @@
+#!/usr/bin/env python3
+import os
+import subprocess
+import sys
+import threading
+import time
+
+os.environ.setdefault("GSK_RENDERER", "cairo")
+sys.path.insert(0, "/usr/local/lib/nothingarch")
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, GLib, Gtk
+
+from agent_core import (
+    SMALL_LOCAL_MODELS,
+    check_ollama_status,
+    create_snapshot,
+    execute_action,
+    get_compact_os_context,
+    list_snapshots,
+    load_ai_cfg,
+    load_history,
+    pull_ollama_model,
+    query_model_raw,
+    rollback_snapshot,
+    run_agent_request,
+    save_ai_cfg,
+    start_ollama_service,
+)
+from theme_css import build_gtk_css, load_state, save_state, svg_path
+
+CHAT_MODES = [
+    ("chat", "Чат и анализ", "Ты — встроенный ИИ-ассистент NothingArch Linux. Отвечай кратко, точно и по-русски."),
+    ("linux", "Linux и Код", "Ты — эксперт по Arch Linux, Hyprland и программированию. Давай готовые команды и чистый код."),
+    ("essential", "Essential Space", "Ты — помощник Essential Space в стиле Nothing OS. Структурируй заметки в чёткий список задач."),
+    ("translate", "Перевод RU ↔ EN", "Переводи текст естественно и точно между русским и английским без лишних пояснений."),
+]
+
+QUICK_ACTIONS = [
+    ("Ледяной Glass", "Сделай ледяную тёмную тему, раздельный верхний остров и точечный док"),
+    ("Стиль Windows 11", "Переключи панель задач в стиль Windows 11"),
+    ("Виджет курса BTC", "Допиши виджет курса BTC на рабочий стол в красном стиле Nothing"),
+    ("Ночной минимализм", "Включи ночной минимализм со скрытием дока"),
+    ("Ускорить систему", "Оптимизируй систему и включи режим производительности"),
+    ("Классика Nothing", "Верни стандартную классическую тему Nothing"),
+]
+
+
+def make_svg(name: str, variant: str, size: int = 18) -> Gtk.Image:
+    p = svg_path(name, variant)
+    img = Gtk.Image.new_from_file(p) if os.path.exists(p) else Gtk.Image()
+    img.set_pixel_size(size)
+    return img
+
+
+class NothingAiApp(Gtk.Application):
+    def __init__(self, start_agent: bool = False, initial_view: str = ""):
+        super().__init__(application_id="org.nothingarch.ai")
+        self.state = load_state()
+        self.cfg = load_ai_cfg()
+        if initial_view in {"agent", "assistant", "models", "history"}:
+            self.active_view = initial_view
+        else:
+            self.active_view = "agent" if (start_agent or self.cfg.get("mode", "agent") == "agent") else "assistant"
+        self.chat_submode = self.cfg.get("mode", "chat") if self.cfg.get("mode") in {m[0] for m in CHAT_MODES} else "chat"
+        self.css_provider = Gtk.CssProvider()
+        self.window = None
+        self.stack = None
+        self.nav_buttons = {}
+        self.ollama_info = {"running": False, "models": []}
+        self.pulling_model = ""
+        self.pull_status = ""
+        self.busy = False
+        self.messages = [
+            {
+                "role": "assistant",
+                "content": "Меняю тему, панели, анимации, обои и виджеты. Перед изменениями создаю точку отката.",
+                "results": [],
+                "pending_actions": [],
+                "snapshot": "",
+            }
+        ]
+        self.chat_boxes = {}
+        self.chat_scrolls = {}
+        self.entries = {}
+        self.send_btns = {}
+        self.thinking_boxes = {}
+        self.status_badge = None
+        self.side_model_lbl = None
+        self.side_status_lbl = None
+        self.models_container = None
+        self.history_container = None
+        self.mode_chips = {}
+
+    def icon_var(self) -> str:
+        return "dark" if self.state.get("theme", "dark") == "light" else "light"
+
+    def do_activate(self):
+        if self.window is not None:
+            self.window.present()
+            return
+        self.css_provider.load_from_string(build_gtk_css(self.state))
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(),
+            self.css_provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_USER,
+        )
+        self.window = Gtk.ApplicationWindow(application=self)
+        self.window.set_title("Nothing OS Agent • Essential AI")
+        self.window.set_default_size(920, 555)
+        self.window.add_css_class("hub-window")
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect("key-pressed", lambda _c, k, _kc, _s: (self.window.close(), True)[1] if k == Gdk.KEY_Escape else False)
+        self.window.add_controller(key_ctrl)
+        self._build_shell()
+        self.window.present()
+        self._refresh_ollama_async()
+
+    def _build_shell(self):
+        root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        root.set_hexpand(True)
+        root.set_vexpand(True)
+
+        sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        sidebar.add_css_class("hub-sidebar")
+        sidebar.set_size_request(242, -1)
+
+        brand = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        brand.set_margin_bottom(8)
+        brand.set_margin_start(4)
+        brand.append(make_svg("ai", "red", 24))
+        bcol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        bt = Gtk.Label(label="ИИ-агент", xalign=0)
+        bt.add_css_class("w-title")
+        bs = Gtk.Label(label="Управление ОС", xalign=0)
+        bs.add_css_class("w-sub")
+        bcol.append(bt)
+        bcol.append(bs)
+        brand.append(bcol)
+        sidebar.append(brand)
+
+        views = [
+            ("agent", "ai", "Агент ОС"),
+            ("assistant", "terminal", "Чат"),
+            ("models", "sliders", "Модели"),
+            ("history", "layout", "История и откат"),
+        ]
+        iv = self.icon_var()
+        for key, ico, lbl in views:
+            btn = Gtk.Button()
+            btn.add_css_class("hub-nav-active" if key == self.active_view else "hub-nav-btn")
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            row.append(make_svg(ico, "red" if key == self.active_view else iv, 16))
+            row.append(Gtk.Label(label=lbl, xalign=0))
+            btn.set_child(row)
+            btn.connect("clicked", lambda _b, k=key: self._select_view(k))
+            sidebar.append(btn)
+            self.nav_buttons[key] = btn
+
+        spacer = Gtk.Box()
+        spacer.set_vexpand(True)
+        sidebar.append(spacer)
+
+        st_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        st_card.add_css_class("hub-section")
+        sk = Gtk.Label(label="АКТИВНЫЙ ДВИЖОК", xalign=0)
+        sk.add_css_class("w-kicker")
+        st_card.append(sk)
+        self.side_model_lbl = Gtk.Label(label=str(self.cfg.get("model", "qwen2.5:3b")), xalign=0)
+        self.side_model_lbl.add_css_class("w-title")
+        st_card.append(self.side_model_lbl)
+        self.side_status_lbl = Gtk.Label(label="Проверка Ollama...", xalign=0)
+        self.side_status_lbl.add_css_class("w-sub")
+        st_card.append(self.side_status_lbl)
+        sidebar.append(st_card)
+
+        rb_btn = Gtk.Button(label="Откатить последний шаг")
+        rb_btn.add_css_class("cc-chip")
+        rb_btn.connect("clicked", lambda _b: self._do_rollback())
+        sidebar.append(rb_btn)
+
+        self.stack = Gtk.Stack()
+        self.stack.set_hexpand(True)
+        self.stack.set_vexpand(True)
+        self.stack.set_transition_type(Gtk.StackTransitionType.SLIDE_UP_DOWN)
+        self.stack.set_transition_duration(200)
+
+        self.stack.add_named(self._build_chat_view("agent"), "agent")
+        self.stack.add_named(self._build_chat_view("assistant"), "assistant")
+        self.stack.add_named(self._build_models_view(), "models")
+        self.stack.add_named(self._build_history_view(), "history")
+        self.stack.set_visible_child_name(self.active_view)
+
+        root.append(sidebar)
+        root.append(self.stack)
+        self.window.set_child(root)
+        self._render_messages("agent")
+        self._render_messages("assistant")
+
+    def _select_view(self, key: str):
+        self.active_view = key
+        iv = self.icon_var()
+        icons = {"agent": "ai", "assistant": "terminal", "models": "sliders", "history": "layout"}
+        labels = {
+            "agent": "Агент ОС",
+            "assistant": "Чат",
+            "models": "Модели",
+            "history": "История и откат",
+        }
+        for k, btn in self.nav_buttons.items():
+            btn.remove_css_class("hub-nav-active")
+            btn.remove_css_class("hub-nav-btn")
+            btn.add_css_class("hub-nav-active" if k == key else "hub-nav-btn")
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            row.append(make_svg(icons[k], "red" if k == key else iv, 16))
+            row.append(Gtk.Label(label=labels[k], xalign=0))
+            btn.set_child(row)
+        if key == "models":
+            self._populate_models_page()
+            self._refresh_ollama_async()
+        elif key == "history":
+            self._populate_history_page()
+        self.stack.set_visible_child_name(key)
+
+    def _build_chat_view(self, view_key: str) -> Gtk.Box:
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        page.set_margin_top(16)
+        page.set_margin_bottom(16)
+        page.set_margin_start(20)
+        page.set_margin_end(20)
+
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        tcol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        tcol.set_hexpand(True)
+        title = Gtk.Label(
+            label="Агент управления ОС" if view_key == "agent" else "Essential AI-помощник",
+            xalign=0,
+        )
+        title.add_css_class("hub-page-title")
+        ctx = get_compact_os_context()
+        auto_map = {"confirm": "План", "smart": "Авто UI", "autopilot": "Полный"}
+        sub_txt = (
+            f"Тема: {ctx.get('theme')} · Бар: {ctx.get('bar_style')} · Автономность: {auto_map.get(self.cfg.get('autonomy', 'smart'), 'Авто UI')}"
+            if view_key == "agent"
+            else "Локальные модели Ollama и облачные OpenAI-совместимые API"
+        )
+        sub = Gtk.Label(label=sub_txt, xalign=0)
+        sub.add_css_class("w-sub")
+        tcol.append(title)
+        tcol.append(sub)
+        head.append(tcol)
+
+        if view_key == "agent":
+            self.status_badge = Gtk.Label(label="● Проверка...")
+            self.status_badge.add_css_class("ai-status-warn")
+            self.status_badge.set_valign(Gtk.Align.CENTER)
+            head.append(self.status_badge)
+
+        clip_b = Gtk.Button(label="Буфер")
+        clip_b.add_css_class("cc-chip")
+        clip_b.set_valign(Gtk.Align.CENTER)
+        clip_b.connect("clicked", lambda _b, vk=view_key: self._analyze_clipboard(vk))
+        head.append(clip_b)
+
+        clr_b = Gtk.Button(label="Очистить")
+        clr_b.add_css_class("cc-chip")
+        clr_b.set_valign(Gtk.Align.CENTER)
+        clr_b.connect("clicked", lambda _b: self._clear_chat())
+        head.append(clr_b)
+        page.append(head)
+
+        if view_key == "agent":
+            qgrid = Gtk.Grid()
+            qgrid.set_column_spacing(6)
+            qgrid.set_row_spacing(6)
+            qgrid.set_column_homogeneous(True)
+            for idx, (label, cmd_text) in enumerate(QUICK_ACTIONS):
+                qb = Gtk.Button(label=label)
+                qb.add_css_class("ai-quick-btn")
+                qb.set_tooltip_text(cmd_text)
+                qb.connect("clicked", lambda _b, t=cmd_text: self._send_text("agent", t))
+                qgrid.attach(qb, idx % 3, idx // 3, 1, 1)
+            page.append(qgrid)
+        else:
+            mrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            for mid, mlbl, _sp in CHAT_MODES:
+                mb = Gtk.Button(label=mlbl)
+                mb.add_css_class("cc-chip-on" if self.chat_submode == mid else "cc-chip")
+                mb.set_hexpand(True)
+                mb.connect("clicked", lambda _b, m=mid: self._set_chat_submode(m))
+                mrow.append(mb)
+                self.mode_chips[mid] = mb
+            page.append(mrow)
+
+        sc = Gtk.ScrolledWindow()
+        sc.set_vexpand(True)
+        sc.set_hexpand(True)
+        sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        cbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        sc.set_child(cbox)
+        self.chat_boxes[view_key] = cbox
+        self.chat_scrolls[view_key] = sc
+        page.append(sc)
+
+        tbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        sp = Gtk.Spinner()
+        sp.start()
+        tlbl = Gtk.Label(label="Агент анализирует запрос и подготавливает действия...", xalign=0)
+        tlbl.add_css_class("w-sub")
+        tbox.append(sp)
+        tbox.append(tlbl)
+        tbox.set_visible(False)
+        self.thinking_boxes[view_key] = tbox
+        page.append(tbox)
+
+        inp = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        entry = Gtk.Entry()
+        entry.set_hexpand(True)
+        entry.set_placeholder_text(
+            "Прикажите ОС: смени тему/панель, добавь виджет, ускорь систему, открой VPN..."
+            if view_key == "agent"
+            else "Задайте вопрос Essential AI (Enter — отправить)..."
+        )
+        entry.connect("activate", lambda _e, vk=view_key: self._send_prompt(vk))
+        sbtn = Gtk.Button(label="Выполнить" if view_key == "agent" else "Отправить")
+        sbtn.add_css_class("cc-chip-on")
+        sbtn.connect("clicked", lambda _b, vk=view_key: self._send_prompt(vk))
+        inp.append(entry)
+        inp.append(sbtn)
+        page.append(inp)
+        self.entries[view_key] = entry
+        self.send_btns[view_key] = sbtn
+        return page
+
+    def _build_models_view(self) -> Gtk.ScrolledWindow:
+        sc = Gtk.ScrolledWindow()
+        sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sc.set_vexpand(True)
+        sc.set_hexpand(True)
+        self.models_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.models_container.set_margin_top(16)
+        self.models_container.set_margin_bottom(18)
+        self.models_container.set_margin_start(20)
+        self.models_container.set_margin_end(20)
+        sc.set_child(self.models_container)
+        self._populate_models_page()
+        return sc
+
+    def _populate_models_page(self):
+        if self.models_container is None:
+            return
+        while child := self.models_container.get_first_child():
+            self.models_container.remove(child)
+
+        h1 = Gtk.Label(label="Модели и автономность", xalign=0)
+        h1.add_css_class("hub-page-title")
+        h2 = Gtk.Label(label="Локальный Ollama для слабых ПК (3B–7B), облачный API и режим работы агента", xalign=0)
+        h2.add_css_class("w-sub")
+        self.models_container.append(h1)
+        self.models_container.append(h2)
+
+        sec_eng = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        sec_eng.add_css_class("hub-section")
+        sk = Gtk.Label(label="ПРОВАЙДЕР И СТАТУС OLLAMA", xalign=0)
+        sk.add_css_class("w-kicker")
+        sec_eng.append(sk)
+
+        prow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for pid, plbl in (("ollama", "Локальный Ollama (Офлайн)"), ("cloud", "Облачный OpenAI / Gemini API")):
+            pb = Gtk.Button(label=plbl)
+            pb.add_css_class("cc-chip-on" if self.cfg.get("provider", "ollama") == pid else "cc-chip")
+            pb.set_hexpand(True)
+            pb.connect("clicked", lambda _b, x=pid: self._set_cfg("provider", x))
+            prow.append(pb)
+        sec_eng.append(prow)
+
+        srow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        running = self.ollama_info.get("running", False)
+        installed = self.ollama_info.get("models", [])
+        slbl = Gtk.Label(
+            label=f"● Ollama активен • Установлено моделей: {len(installed)}" if running else "● Ollama не запущен (встроенный парсер команд ОС всё равно работает)",
+            xalign=0,
+            wrap=True,
+        )
+        slbl.add_css_class("ai-status-ok" if running else "ai-status-warn")
+        slbl.set_hexpand(True)
+        srow.append(slbl)
+        if not running:
+            st_btn = Gtk.Button(label="Запустить Ollama")
+            st_btn.add_css_class("cc-chip-on")
+            st_btn.connect("clicked", lambda _b: self._start_ollama_clicked())
+            srow.append(st_btn)
+        sec_eng.append(srow)
+        self.models_container.append(sec_eng)
+
+        if self.cfg.get("provider", "ollama") == "ollama":
+            sec_m = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            sec_m.add_css_class("hub-section")
+            mk = Gtk.Label(label="МАЛЫЕ ЛОКАЛЬНЫЕ МОДЕЛИ ДЛЯ УПРАВЛЕНИЯ ОС", xalign=0)
+            mk.add_css_class("w-kicker")
+            sec_m.append(mk)
+
+            if self.pull_status:
+                pl = Gtk.Label(label=self.pull_status, xalign=0, wrap=True)
+                pl.add_css_class("w-sub")
+                sec_m.append(pl)
+
+            installed_set = set(installed)
+            for mname, mdesc in SMALL_LOCAL_MODELS:
+                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+                col.set_hexpand(True)
+                mt = Gtk.Label(label=mname, xalign=0)
+                mt.add_css_class("w-row-text")
+                ms = Gtk.Label(label=mdesc, xalign=0)
+                ms.add_css_class("w-sub")
+                col.append(mt)
+                col.append(ms)
+                row.append(col)
+
+                is_cur = self.cfg.get("model") == mname
+                has_m = any(x == mname or x.startswith(f"{mname}:") for x in installed_set)
+                sel_b = Gtk.Button(label="Активна" if is_cur else "Выбрать")
+                sel_b.add_css_class("cc-chip-on" if is_cur else "cc-chip")
+                sel_b.connect("clicked", lambda _b, m=mname: self._set_cfg("model", m))
+                row.append(sel_b)
+
+                if not has_m:
+                    dl_b = Gtk.Button(label="Загрузка..." if self.pulling_model == mname else "Скачать")
+                    dl_b.add_css_class("cc-chip")
+                    dl_b.set_sensitive(not bool(self.pulling_model))
+                    dl_b.connect("clicked", lambda _b, m=mname: self._pull_model_clicked(m))
+                    row.append(dl_b)
+                sec_m.append(row)
+
+            cust = Gtk.Entry()
+            cust.set_text(str(self.cfg.get("model", "qwen2.5:3b")))
+            cust.set_placeholder_text("Любое имя модели Ollama (Enter — сохранить)")
+            cust.connect("activate", lambda e: self._set_cfg("model", e.get_text().strip()))
+            sec_m.append(cust)
+            self.models_container.append(sec_m)
+        else:
+            sec_api = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            sec_api.add_css_class("hub-section")
+            ak = Gtk.Label(label="ПОДКЛЮЧЕНИЕ ОБЛАЧНОГО API", xalign=0)
+            ak.add_css_class("w-kicker")
+            sec_api.append(ak)
+            url_e = Gtk.Entry()
+            url_e.set_text(str(self.cfg.get("api_url", "https://api.openai.com/v1/chat/completions")))
+            url_e.set_placeholder_text("Endpoint URL (OpenAI / OpenRouter / Gemini OpenAI-compat)")
+            url_e.connect("activate", lambda e: self._set_cfg("api_url", e.get_text().strip()))
+            sec_api.append(url_e)
+            mod_e = Gtk.Entry()
+            mod_e.set_text(str(self.cfg.get("model", "gpt-4o-mini")))
+            mod_e.set_placeholder_text("Имя модели")
+            mod_e.connect("activate", lambda e: self._set_cfg("model", e.get_text().strip()))
+            sec_api.append(mod_e)
+            key_e = Gtk.Entry()
+            key_e.set_visibility(False)
+            key_e.set_text(str(self.cfg.get("api_key", "")))
+            key_e.set_placeholder_text("API-ключ (Enter — сохранить)")
+            key_e.connect("activate", lambda e: self._set_cfg("api_key", e.get_text().strip()))
+            sec_api.append(key_e)
+            self.models_container.append(sec_api)
+
+        sec_aut = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        sec_aut.add_css_class("hub-section")
+        auk = Gtk.Label(label="АВТОНОМНОСТЬ И ПРИСУТСТВИЕ В ОС", xalign=0)
+        auk.add_css_class("w-kicker")
+        sec_aut.append(auk)
+        arow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        for aid, albl in (("confirm", "План (подтверждать)"), ("smart", "Авто UI"), ("autopilot", "Полный автопилот")):
+            ab = Gtk.Button(label=albl)
+            ab.add_css_class("cc-chip-on" if self.cfg.get("autonomy", "smart") == aid else "cc-chip")
+            ab.set_hexpand(True)
+            ab.connect("clicked", lambda _b, x=aid: self._set_cfg("autonomy", x))
+            arow.append(ab)
+        sec_aut.append(arow)
+
+        for skey, slabel in (
+            ("agent_silent_mode", "Незаметный режим (не показывать иконки ИИ в баре и Dock)"),
+            ("agent_auto_unload", "Автовыгрузка модели из ОЗУ через 5 мин простоя"),
+        ):
+            trow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            tl = Gtk.Label(label=slabel, xalign=0, wrap=True)
+            tl.add_css_class("w-row-text")
+            tl.set_hexpand(True)
+            sw = Gtk.Switch()
+            sw.set_active(bool(self.state.get(skey, True)))
+            sw.set_valign(Gtk.Align.CENTER)
+            sw.connect("state-set", lambda _s, act, k=skey: self._toggle_os_flag(k, act))
+            trow.append(tl)
+            trow.append(sw)
+            sec_aut.append(trow)
+        self.models_container.append(sec_aut)
+
+    def _build_history_view(self) -> Gtk.ScrolledWindow:
+        sc = Gtk.ScrolledWindow()
+        sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sc.set_vexpand(True)
+        sc.set_hexpand(True)
+        self.history_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.history_container.set_margin_top(16)
+        self.history_container.set_margin_bottom(18)
+        self.history_container.set_margin_start(20)
+        self.history_container.set_margin_end(20)
+        sc.set_child(self.history_container)
+        self._populate_history_page()
+        return sc
+
+    def _populate_history_page(self):
+        if self.history_container is None:
+            return
+        while child := self.history_container.get_first_child():
+            self.history_container.remove(child)
+
+        h1 = Gtk.Label(label="История и точки отката", xalign=0)
+        h1.add_css_class("hub-page-title")
+        h2 = Gtk.Label(label="Перед каждым изменением ОС агент сохраняет снимок конфигурации — можно откатить в один клик", xalign=0, wrap=True)
+        h2.add_css_class("w-sub")
+        self.history_container.append(h1)
+        self.history_container.append(h2)
+
+        snaps = list_snapshots()
+        if not snaps:
+            empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            empty.add_css_class("hub-section")
+            el = Gtk.Label(label="Сохранённых точек отката пока нет — они появятся после первой команды агенту.", xalign=0, wrap=True)
+            el.add_css_class("w-sub")
+            empty.append(el)
+            self.history_container.append(empty)
+        else:
+            for sn in snaps[:12]:
+                card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                card.add_css_class("hub-section")
+                col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                col.set_hexpand(True)
+                lt = Gtk.Label(label=str(sn.get("label", "Изменение ОС")), xalign=0, wrap=True)
+                lt.add_css_class("w-row-text")
+                ls = Gtk.Label(label=f"Снимок: {sn.get('id')} · {str(sn.get('time', ''))[:19]}", xalign=0)
+                ls.add_css_class("w-sub")
+                col.append(lt)
+                col.append(ls)
+                card.append(col)
+                rb = Gtk.Button(label="Откатить")
+                rb.add_css_class("cc-chip")
+                rb.set_valign(Gtk.Align.CENTER)
+                rb.connect("clicked", lambda _b, sid=sn["id"]: self._do_rollback(sid))
+                card.append(rb)
+                self.history_container.append(card)
+
+        hist = list(reversed(load_history()[-10:]))
+        if hist:
+            hk = Gtk.Label(label="ПОСЛЕДНИЕ ЗАПРОСЫ АГЕНТА", xalign=0)
+            hk.add_css_class("w-kicker")
+            self.history_container.append(hk)
+            for item in hist:
+                hc = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+                hc.add_css_class("hub-section")
+                ht = Gtk.Label(label=f"[{item.get('time', '')}] {item.get('prompt', '')}", xalign=0, wrap=True)
+                ht.add_css_class("w-row-text")
+                hs = Gtk.Label(label=f"Движок: {item.get('model', 'builtin')} · Действий: {len(item.get('results', []))}", xalign=0)
+                hs.add_css_class("w-sub")
+                hc.append(ht)
+                hc.append(hs)
+                self.history_container.append(hc)
+
+    def _render_messages(self, view_key: str):
+        cbox = self.chat_boxes.get(view_key)
+        if cbox is None:
+            return
+        while child := cbox.get_first_child():
+            cbox.remove(child)
+        for msg in self.messages:
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            is_user = msg["role"] == "user"
+            card.add_css_class("ai-msg-user" if is_user else "ai-msg-bot")
+            if is_user:
+                card.set_margin_start(64)
+            else:
+                card.set_margin_end(24)
+
+            who_lbl = "ВЫ" if is_user else f"● NOTHING OS AGENT · {self.cfg.get('model', 'qwen2.5:3b')}"
+            who = Gtk.Label(label=who_lbl, xalign=0)
+            who.add_css_class("w-kicker" if is_user else "cal-month")
+            txt = Gtk.Label(label=msg["content"], xalign=0, wrap=True, selectable=True)
+            txt.add_css_class("w-row-text")
+            card.append(who)
+            card.append(txt)
+
+            for r in msg.get("results", []):
+                badge = Gtk.Label(
+                    label=f"{'✓' if r.get('ok') else '✗'} [{r.get('tool')}] {r.get('summary')}",
+                    xalign=0,
+                    wrap=True,
+                )
+                badge.add_css_class("ai-act-ok" if r.get("ok") else "ai-act-err")
+                card.append(badge)
+
+            pending = msg.get("pending_actions", [])
+            if pending:
+                arow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                apply_b = Gtk.Button(label=f"Применить план ({len(pending)})")
+                apply_b.add_css_class("cc-chip-on")
+                apply_b.connect("clicked", lambda _b, m=msg: self._apply_planned_actions(m))
+                arow.append(apply_b)
+                card.append(arow)
+
+            snap = msg.get("snapshot", "")
+            if snap:
+                srow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                rb = Gtk.Button(label="Откатить это изменение")
+                rb.add_css_class("cc-chip")
+                rb.connect("clicked", lambda _b, sid=snap: self._do_rollback(sid))
+                srow.append(rb)
+                card.append(srow)
+
+            cbox.append(card)
+        GLib.idle_add(lambda vk=view_key: self._scroll_bottom(vk))
+
+    def _scroll_bottom(self, view_key: str):
+        sc = self.chat_scrolls.get(view_key)
+        if sc is not None:
+            vadj = sc.get_vadjustment()
+            if vadj is not None:
+                vadj.set_value(vadj.get_upper())
+        return False
+
+    def _refresh_ollama_async(self):
+        def _job():
+            info = check_ollama_status(self.cfg.get("ollama_url", "http://127.0.0.1:11434"))
+            GLib.idle_add(lambda: self._apply_ollama_status(info))
+        threading.Thread(target=_job, daemon=True).start()
+
+    def _apply_ollama_status(self, info: dict):
+        self.ollama_info = info
+        running = info.get("running", False)
+        n = len(info.get("models", []))
+        if self.status_badge is not None:
+            self.status_badge.remove_css_class("ai-status-ok")
+            self.status_badge.remove_css_class("ai-status-warn")
+            if running:
+                self.status_badge.add_css_class("ai-status-ok")
+                self.status_badge.set_label(f"● Ollama · {n} мод.")
+            else:
+                self.status_badge.add_css_class("ai-status-warn")
+                self.status_badge.set_label("● Встроенный агент ОС")
+        if self.side_status_lbl is not None:
+            self.side_status_lbl.set_label(f"Ollama онлайн ({n})" if running else "Встроенный парсер ОС")
+        if self.active_view == "models":
+            self._populate_models_page()
+        return False
+
+    def _start_ollama_clicked(self):
+        ok, msg = start_ollama_service()
+        self.pull_status = msg
+        self._populate_models_page()
+        def _wait_check():
+            time.sleep(1.8)
+            self._refresh_ollama_async()
+        threading.Thread(target=_wait_check, daemon=True).start()
+
+    def _pull_model_clicked(self, model: str):
+        if self.pulling_model:
+            return
+        self.pulling_model = model
+        self.pull_status = f"Загрузка {model}..."
+        self._populate_models_page()
+
+        def _worker():
+            if not check_ollama_status().get("running"):
+                start_ollama_service()
+                time.sleep(1.5)
+            def _cb(line):
+                self.pull_status = f"{model}: {line[:70]}"
+                GLib.idle_add(lambda: (self._populate_models_page(), False)[1])
+            ok, msg = pull_ollama_model(model, on_line=_cb)
+            self.pulling_model = ""
+            self.pull_status = msg
+            if ok:
+                self.cfg["model"] = model
+                save_ai_cfg(self.cfg)
+            GLib.idle_add(lambda: (self._update_model_labels(), self._refresh_ollama_async(), False)[2])
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _update_model_labels(self):
+        if self.side_model_lbl is not None:
+            self.side_model_lbl.set_label(str(self.cfg.get("model", "qwen2.5:3b")))
+        if self.active_view == "models":
+            self._populate_models_page()
+
+    def _set_cfg(self, key: str, val: str):
+        if not val:
+            return
+        self.cfg[key] = val
+        save_ai_cfg(self.cfg)
+        self._update_model_labels()
+
+    def _set_chat_submode(self, mode: str):
+        self.chat_submode = mode
+        for k, b in self.mode_chips.items():
+            b.remove_css_class("cc-chip-on")
+            b.remove_css_class("cc-chip")
+            b.add_css_class("cc-chip-on" if k == mode else "cc-chip")
+
+    def _toggle_os_flag(self, key: str, active: bool):
+        self.state[key] = bool(active)
+        if key == "agent_silent_mode" and active:
+            self.state["agent_show_bar_pill"] = False
+            self.state["agent_show_dock_icon"] = False
+        save_state(self.state)
+        subprocess.Popen(["nothing-theme", "apply"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return False
+
+    def _clear_chat(self):
+        self.messages = [self.messages[0]]
+        self._render_messages("agent")
+        self._render_messages("assistant")
+
+    def _do_rollback(self, snap_id: str = ""):
+        ok, msg = rollback_snapshot(snap_id)
+        self.messages.append({"role": "assistant", "content": msg, "results": [{"ok": ok, "tool": "rollback_last", "summary": msg}], "pending_actions": [], "snapshot": ""})
+        self._render_messages("agent")
+        self._render_messages("assistant")
+        if self.active_view == "history":
+            self._populate_history_page()
+
+    def _apply_planned_actions(self, msg: dict):
+        actions = list(msg.get("pending_actions", []))
+        if not actions:
+            return
+        msg["pending_actions"] = []
+        snap = create_snapshot("plan")
+        results = [execute_action(a, autonomy=self.cfg.get("autonomy", "smart")) for a in actions]
+        msg["results"] = results
+        msg["snapshot"] = snap
+        self._render_messages("agent")
+        self._render_messages("assistant")
+
+    def _analyze_clipboard(self, view_key: str):
+        try:
+            clip = subprocess.check_output(["wl-paste", "--no-newline"], text=True, timeout=1.0)
+        except Exception:
+            clip = ""
+        if clip:
+            self._send_text(view_key, f"Кратко разбери и объясни этот текст:\n{clip[:1500]}")
+
+    def _send_text(self, view_key: str, text: str):
+        e = self.entries.get(view_key)
+        if e is not None:
+            e.set_text(text)
+        self._send_prompt(view_key)
+
+    def _set_busy(self, busy: bool):
+        self.busy = busy
+        for vk, tb in self.thinking_boxes.items():
+            tb.set_visible(busy)
+        for vk, btn in self.send_btns.items():
+            btn.set_sensitive(not busy)
+            btn.set_label("Выполняю..." if busy else ("Выполнить" if vk == "agent" else "Отправить"))
+
+    def _send_prompt(self, view_key: str):
+        if self.busy:
+            return
+        e = self.entries.get(view_key)
+        if e is None:
+            return
+        text = e.get_text().strip()
+        if not text:
+            return
+        e.set_text("")
+        self.messages.append({"role": "user", "content": text, "results": [], "pending_actions": [], "snapshot": ""})
+        self._set_busy(True)
+        self._render_messages("agent")
+        self._render_messages("assistant")
+
+        def _worker():
+            pending = []
+            snap = ""
+            if view_key == "agent":
+                execute_now = self.cfg.get("autonomy", "smart") != "confirm"
+                res = run_agent_request(text, cfg=self.cfg, execute=execute_now)
+                reply = res.get("say", "Готово.")
+                results = res.get("results", [])
+                snap = res.get("snapshot", "")
+                if not execute_now and res.get("actions"):
+                    pending = res["actions"]
+                    results = [{"ok": True, "tool": a.get("tool"), "summary": f"План: {a.get('args')}"} for a in pending]
+            else:
+                results = []
+                sys_prompt = next((sp for mid, _l, sp in CHAT_MODES if mid == self.chat_submode), CHAT_MODES[0][2])
+                try:
+                    plain_msgs = [{"role": m["role"], "content": m["content"]} for m in self.messages[-10:]]
+                    reply = query_model_raw(self.cfg, sys_prompt, plain_msgs, json_mode=False)
+                except Exception as exc:
+                    reply = f"Модель {self.cfg.get('model')} не отвечает ({exc}). Откройте раздел «Модели и Ollama» слева, чтобы запустить Ollama или скачать модель в 1 клик."
+            self.messages.append({"role": "assistant", "content": reply, "results": results, "pending_actions": pending, "snapshot": snap})
+            GLib.idle_add(lambda: self._finish_prompt(view_key))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _finish_prompt(self, view_key: str):
+        self._set_busy(False)
+        self._render_messages("agent")
+        self._render_messages("assistant")
+        e = self.entries.get(view_key)
+        if e is not None:
+            e.grab_focus()
+        return False
+
+
+def main() -> None:
+    view = ""
+    for arg in sys.argv[1:]:
+        if arg.startswith("--view="):
+            view = arg.split("=", 1)[1].strip()
+    app = NothingAiApp(start_agent="--agent" in sys.argv, initial_view=view)
+    app.run([])
+
+
+if __name__ == "__main__":
+    main()

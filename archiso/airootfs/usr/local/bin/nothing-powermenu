@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+import ctypes
+import datetime
+import os
+import signal
+import subprocess
+import sys
+from pathlib import Path
+
+PID_FILE = Path("/tmp/nothing-powermenu.pid")
+
+if PID_FILE.exists():
+    try:
+        pid = int(PID_FILE.read_text(encoding="utf-8").strip())
+        os.kill(pid, signal.SIGTERM)
+        PID_FILE.unlink(missing_ok=True)
+        sys.exit(0)
+    except Exception:
+        PID_FILE.unlink(missing_ok=True)
+
+os.environ.setdefault("GSK_RENDERER", "cairo")
+
+for _lib in ("libgtk4-layer-shell.so.0", "libgtk4-layer-shell.so"):
+    try:
+        ctypes.CDLL(_lib)
+        break
+    except OSError:
+        pass
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gtk4LayerShell", "1.0")
+from gi.repository import Gdk, Gtk, Gtk4LayerShell
+
+sys.path.insert(0, "/usr/local/lib/nothingarch")
+from theme_css import build_gtk_css, load_state, svg_path, tr
+
+
+def make_svg(name: str, variant: str, size: int = 24) -> Gtk.Image:
+    img = Gtk.Image.new_from_file(svg_path(name, variant))
+    img.set_pixel_size(size)
+    return img
+
+
+class NothingPowerMenu(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="org.nothingarch.powermenu")
+        self.css_provider = Gtk.CssProvider()
+
+    def close_menu(self, *_args):
+        PID_FILE.unlink(missing_ok=True)
+        self.quit()
+
+    def run_and_close(self, cmd: list):
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.close_menu()
+
+    def do_activate(self):
+        PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
+        state = load_state()
+        dark = state.get("theme", "dark") != "light"
+        self.css_provider.load_from_data(build_gtk_css(state).encode("utf-8"))
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(),
+            self.css_provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_USER,
+        )
+
+        win = Gtk.ApplicationWindow(application=self)
+        win.set_decorated(False)
+        Gtk4LayerShell.init_for_window(win)
+        Gtk4LayerShell.set_layer(win, Gtk4LayerShell.Layer.OVERLAY)
+        Gtk4LayerShell.set_namespace(win, "nothing-powermenu")
+        for edge in (
+            Gtk4LayerShell.Edge.TOP,
+            Gtk4LayerShell.Edge.BOTTOM,
+            Gtk4LayerShell.Edge.LEFT,
+            Gtk4LayerShell.Edge.RIGHT,
+        ):
+            Gtk4LayerShell.set_anchor(win, edge, True)
+        Gtk4LayerShell.set_keyboard_mode(win, Gtk4LayerShell.KeyboardMode.EXCLUSIVE)
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect("key-pressed", lambda _c, k, _kc, _s: self.close_menu() if k == Gdk.KEY_Escape else False)
+        win.add_controller(key_ctrl)
+
+        backdrop = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=28)
+        backdrop.add_css_class("pm-backdrop")
+        backdrop.set_hexpand(True)
+        backdrop.set_vexpand(True)
+        bg_click = Gtk.GestureClick()
+        bg_click.connect("pressed", lambda *_a: self.close_menu())
+        backdrop.add_controller(bg_click)
+
+        center = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=28)
+        center.set_halign(Gtk.Align.CENTER)
+        center.set_valign(Gtk.Align.CENTER)
+        center.set_vexpand(True)
+
+        clock = Gtk.Label(label=datetime.datetime.now().strftime("%H:%M"))
+        clock.add_css_class("pm-clock")
+        center.append(clock)
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=24)
+        row.set_halign(Gtk.Align.CENTER)
+
+        var_normal = "light" if dark else "dark"
+        var_primary = "dark" if dark else "light"
+        actions = (
+            ("lock", tr(state, "lock"), "pm-circle-primary", var_primary, ["hyprlock"]),
+            ("sleep", tr(state, "sleep"), "pm-circle", var_normal, ["systemctl", "suspend"]),
+            ("logout", tr(state, "logout"), "pm-circle", var_normal, ["hyprctl", "dispatch", "exit"]),
+            ("restart", tr(state, "restart"), "pm-circle-danger", var_normal, ["systemctl", "reboot"]),
+            ("power", tr(state, "shutdown"), "pm-circle-danger", var_normal, ["systemctl", "poweroff"]),
+        )
+        for ico, label, css_cls, ivar, cmd in actions:
+            item = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            item.set_halign(Gtk.Align.CENTER)
+            btn = Gtk.Button()
+            btn.add_css_class(css_cls)
+            btn.set_child(make_svg(ico, ivar, 24))
+            btn.connect("clicked", lambda _b, c=cmd: self.run_and_close(c))
+            lbl = Gtk.Label(label=label)
+            lbl.add_css_class("pm-label")
+            item.append(btn)
+            item.append(lbl)
+            row.append(item)
+
+        center.append(row)
+        hint = Gtk.Label(label=tr(state, "esc_cancel"))
+        hint.add_css_class("pm-label")
+        center.append(hint)
+
+        backdrop.append(center)
+        win.set_child(backdrop)
+        win.present()
+
+
+def main():
+    signal.signal(signal.SIGTERM, lambda *_a: sys.exit(0))
+    app = NothingPowerMenu()
+    app.run(None)
+
+
+if __name__ == "__main__":
+    main()

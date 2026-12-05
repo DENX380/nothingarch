@@ -1,0 +1,88 @@
+add_newline = true
+command_timeout = 800
+
+format = """
+[╭─ ](#5c6370)[](#f2f4f8)[● ](#d71921 bg:#f2f4f8)$username[·](#8e95a5 bg:#f2f4f8)$hostname[](#f2f4f8) [](#1c202b)[󰉋 ](#d71921 bg:#1c202b)$directory[](#1c202b)$git_branch$git_status$python$nodejs$rust$golang
+[╰─](#5c6370)$status$character"""
+
+right_format = """$cmd_duration$time"""
+
+[username]
+show_always = true
+style_user = "bold #0e1016 bg:#f2f4f8"
+style_root = "bold #d71921 bg:#f2f4f8"
+format = "[$user]($style)"
+
+[hostname]
+ssh_only = false
+style = "#4b5263 bg:#f2f4f8"
+format = "[$hostname]($style)"
+
+[directory]
+style = "bold #f2f4f8 bg:#1c202b"
+read_only = " 󰌾"
+read_only_style = "bold #d71921 bg:#1c202b"
+truncation_length = 3
+truncation_symbol = "…/"
+truncate_to_repo = true
+home_symbol = "~"
+format = "[$path]($style)[$read_only]($read_only_style)"
+
+[git_branch]
+symbol = "󰊢"
+style = "bold #ffffff bg:#d71921"
+format = " [](#d71921)[$symbol $branch]($style)[](#d71921)"
+
+[git_status]
+style = "bold #d71921 bg:#1c202b"
+format = " [](#1c202b)[$all_status$ahead_behind]($style)[](#1c202b)"
+conflicted = "×"
+ahead = "↑${count}"
+behind = "↓${count}"
+diverged = "↕"
+untracked = "?${count}"
+stashed = "≡"
+modified = "!${count}"
+staged = "+${count}"
+deleted = "-${count}"
+
+[python]
+symbol = "󰌠"
+style = "bold #e5e9f0 bg:#1c202b"
+format = " [](#1c202b)[$symbol $version]($style)[](#1c202b)"
+
+[nodejs]
+symbol = "󰎙"
+style = "bold #26c978 bg:#1c202b"
+format = " [](#1c202b)[$symbol $version]($style)[](#1c202b)"
+
+[rust]
+symbol = "󱘗"
+style = "bold #f59e0b bg:#1c202b"
+format = " [](#1c202b)[$symbol $version]($style)[](#1c202b)"
+
+[golang]
+symbol = "󰟓"
+style = "bold #3b9eff bg:#1c202b"
+format = " [](#1c202b)[$symbol $version]($style)[](#1c202b)"
+
+[cmd_duration]
+min_time = 500
+style = "#a8adb8"
+format = "[󰔛 $duration]($style)  "
+
+[time]
+disabled = false
+time_format = "%H:%M"
+style = "#7d8597"
+format = "[󰅐 $time]($style)"
+
+[status]
+disabled = false
+style = "bold #ff4d57"
+format = "[✕ $status ]($style)"
+
+[character]
+success_symbol = "[❯](#d71921 bold) "
+error_symbol = "[❯](#ff4d57 bold) "
+vimcmd_symbol = "[❮](#f2f4f8 bold) "

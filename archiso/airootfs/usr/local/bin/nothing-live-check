@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+if [[ -d /run/archiso ]]; then
+    printf '{"text":"● INSTALL","tooltip":"Launch NothingArch Disk Installer"}\n'
+else
+    printf '{"text":""}\n'
+fi

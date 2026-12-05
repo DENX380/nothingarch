@@ -1,0 +1,951 @@
+#!/usr/bin/env python3
+import copy
+import ctypes
+import datetime
+import json
+import math
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+os.environ.setdefault("GSK_RENDERER", "cairo")
+
+PID_FILE = Path("/tmp/nothing-widgets.pid")
+COVER_FALLBACK = Path("/usr/share/icons/nothingarch/album-placeholder.png")
+
+if "--edit" in sys.argv and PID_FILE.exists():
+    try:
+        os.kill(int(PID_FILE.read_text(encoding="utf-8").strip()), signal.SIGUSR2)
+        sys.exit(0)
+    except Exception:
+        pass
+
+for _lib in ("libgtk4-layer-shell.so.0", "libgtk4-layer-shell.so"):
+    try:
+        ctypes.CDLL(_lib)
+        break
+    except OSError:
+        pass
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gtk4LayerShell", "1.0")
+from gi.repository import Gdk, GLib, Gtk, Gtk4LayerShell
+
+sys.path.insert(0, "/usr/local/lib/nothingarch")
+from theme_css import (
+    LAYOUT_PRESETS,
+    build_gtk_css,
+    format_date_parts,
+    hex_to_rgb,
+    load_hardware,
+    load_state,
+    save_state,
+    svg_path,
+    tr,
+)
+
+
+def make_svg_image(name: str, variant: str, size: int = 20) -> Gtk.Image:
+    img = Gtk.Image.new_from_file(svg_path(name, variant))
+    img.set_pixel_size(size)
+    return img
+
+
+class SegmentedBar(Gtk.DrawingArea):
+    def __init__(self):
+        super().__init__()
+        self.set_content_height(6)
+        self.set_hexpand(True)
+        self.p1 = 0.22
+        self.p2 = 0.28
+        self.dark = True
+        self.accent = (0.843, 0.098, 0.129)
+        self.set_draw_func(self._draw)
+
+    def set_values(self, p1: float, p2: float, dark: bool, accent_hex: str):
+        self.p1 = max(0.05, min(0.80, p1))
+        self.p2 = max(0.05, min(0.92 - self.p1, p2))
+        self.dark = dark
+        r, g, b = hex_to_rgb(accent_hex)
+        self.accent = (r / 255.0, g / 255.0, b / 255.0)
+        self.queue_draw()
+
+    def _draw(self, _area, cr, width, height):
+        r = height / 2.0
+        gap = 3.0
+        w1 = max(height, width * self.p1)
+        w2 = max(height, width * self.p2)
+        x2 = min(width - height, w1 + gap)
+        x3 = min(width, x2 + w2 + gap)
+
+        def pill(x, w, rgba):
+            if w <= 1:
+                return
+            cr.set_source_rgba(*rgba)
+            rad = min(r, w / 2.0)
+            cr.new_sub_path()
+            cr.arc(x + w - rad, r, rad, -math.pi / 2, math.pi / 2)
+            cr.arc(x + rad, r, rad, math.pi / 2, 3 * math.pi / 2)
+            cr.close_path()
+            cr.fill()
+
+        pill(0, w1, (*self.accent, 1.0))
+        fg = (1.0, 1.0, 1.0, 0.94) if self.dark else (0.06, 0.07, 0.10, 0.90)
+        bg = (1.0, 1.0, 1.0, 0.20) if self.dark else (0.0, 0.0, 0.0, 0.14)
+        pill(x2, max(0, min(w2, width - x2)), fg)
+        if x3 < width:
+            pill(x3, width - x3, bg)
+
+
+class NothingDesktopShell(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="org.nothingarch.widgets")
+        self.css_provider = Gtk.CssProvider()
+        self.state = load_state()
+        self.prev_cpu = None
+        self.edit_mode = False
+        self.widget_boxes = {}
+        self.custom_widgets = {}
+        self.dock_win = None
+        self.canvas_win = None
+        self.fixed = None
+        self.edit_toolbar = None
+        self.drag_origin = {}
+        self._hw_cache = load_hardware(self.state)
+        self._profile_cache = tr(self.state, "bal")
+        self._media_cache = ("Stopped", tr(self.state, "nothing_audio"), tr(self.state, "ready_play"))
+        self._running_apps = set()
+        self._dock_dots = {}
+        self._last_play_key = None
+        self._last_seg_key = None
+        self._bg_started = False
+
+    def _scan_running_apps(self) -> set:
+        found = set()
+        my_uid = os.getuid()
+        patterns = {
+            "firefox": "browser",
+            "foot": "terminal",
+            "nautilus": "files",
+            "nothing-store": "store",
+            "nothing-ecosystem": "ecosystem",
+            "nothing-vpn": "vpn",
+            "nothing-vm": "vm",
+            "nothing-settings": "settings",
+            "nothing-ai": "ai",
+        }
+        try:
+            for entry in os.scandir("/proc"):
+                if not entry.name.isdigit():
+                    continue
+                try:
+                    if entry.stat().st_uid != my_uid:
+                        continue
+                    with open(f"/proc/{entry.name}/cmdline", "rb") as f:
+                        cmd = f.read(256).replace(b"\x00", b" ").decode("utf-8", errors="ignore").lower()
+                    for tok, key in patterns.items():
+                        if tok in cmd:
+                            found.add(key)
+                except OSError:
+                    continue
+        except Exception:
+            pass
+        return found
+
+    def _bg_probe_loop(self):
+        while True:
+            self._profile_cache = self.read_profile()
+            self._media_cache = self.read_media()
+            self._running_apps = self._scan_running_apps()
+            time.sleep(6.0 if self.state.get("low_end_mode", False) else 3.5)
+
+    def is_dark(self) -> bool:
+        return self.state.get("theme", "dark") != "light"
+
+    def run_cmd(self, cmd: list):
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def read_cpu_percent(self) -> float:
+        try:
+            parts = Path("/proc/stat").read_text(encoding="utf-8").splitlines()[0].split()[1:8]
+            vals = [int(x) for x in parts]
+            idle = vals[3] + vals[4]
+            total = sum(vals)
+            if self.prev_cpu is None:
+                self.prev_cpu = (idle, total)
+                return 8.0
+            d_idle = idle - self.prev_cpu[0]
+            d_total = total - self.prev_cpu[1]
+            self.prev_cpu = (idle, total)
+            return max(0.0, min(100.0, (1.0 - d_idle / max(1, d_total)) * 100.0))
+        except Exception:
+            return 0.0
+
+    def read_mem_info(self) -> tuple:
+        try:
+            info = {}
+            for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    info[k] = int(v.strip().split()[0])
+            total_kb = info.get("MemTotal", 1)
+            avail_kb = info.get("MemAvailable", total_kb)
+            used_gb = (total_kb - avail_kb) / (1024.0 * 1024.0)
+            pct = max(0.0, min(100.0, (1.0 - avail_kb / total_kb) * 100.0))
+            return pct, f"{used_gb:.1f} ГБ" if self.state.get("language", "ru") == "ru" else f"{used_gb:.1f} GB"
+        except Exception:
+            return 15.0, "1.0 ГБ"
+
+    def read_battery(self) -> tuple:
+        ps_root = Path("/sys/class/power_supply")
+        if ps_root.exists():
+            for dev in sorted(ps_root.iterdir()):
+                cap = dev / "capacity"
+                status = dev / "status"
+                if cap.exists():
+                    try:
+                        val = int(cap.read_text(encoding="utf-8").strip())
+                        st = status.read_text(encoding="utf-8").strip().upper() if status.exists() else "AC"
+                        return val, st[:3]
+                    except Exception:
+                        pass
+        return 100, "AC"
+
+    def read_cpu_temp(self) -> int:
+        tz_root = Path("/sys/class/thermal")
+        if tz_root.exists():
+            for zone in sorted(tz_root.glob("thermal_zone*")):
+                tfile = zone / "temp"
+                if tfile.exists():
+                    try:
+                        val = int(tfile.read_text(encoding="utf-8").strip())
+                        if val > 1000:
+                            val //= 1000
+                        if 15 <= val <= 115:
+                            return val
+                    except Exception:
+                        pass
+        return 42
+
+    def read_uptime(self) -> str:
+        try:
+            secs = int(float(Path("/proc/uptime").read_text(encoding="utf-8").split()[0]))
+            h, m = secs // 3600, (secs % 3600) // 60
+            return f"{h}ч {m:02d}м" if self.state.get("language", "ru") == "ru" else f"{h}h {m:02d}m"
+        except Exception:
+            return "0ч 01м"
+
+    def read_profile(self) -> str:
+        try:
+            p = subprocess.check_output(["powerprofilesctl", "get"], stderr=subprocess.DEVNULL, text=True, timeout=1).strip()
+        except Exception:
+            p = "balanced"
+        mapping = {
+            "power-saver": tr(self.state, "eco"),
+            "balanced": tr(self.state, "bal"),
+            "performance": tr(self.state, "perf"),
+        }
+        return mapping.get(p, tr(self.state, "bal"))
+
+    def read_media(self) -> tuple:
+        try:
+            out = subprocess.check_output(
+                ["playerctl", "metadata", "--format", "{{status}}||{{artist}}||{{title}}"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=1,
+            ).strip()
+            parts = out.split("||")
+            if len(parts) == 3:
+                return parts[0], parts[1] or tr(self.state, "nothing_audio"), parts[2] or tr(self.state, "ready_play")
+        except Exception:
+            pass
+        return "Stopped", tr(self.state, "nothing_audio"), tr(self.state, "ready_play")
+
+    def apply_css(self):
+        self.state = load_state()
+        self.css_provider.load_from_data(build_gtk_css(self.state).encode("utf-8"))
+
+    def _attach_draggable(self, key: str, box: Gtk.Widget):
+        drag = Gtk.GestureDrag()
+        drag.connect("drag-begin", lambda _g, _x, _y, k=key: self._on_drag_begin(k))
+        drag.connect("drag-update", lambda _g, dx, dy, k=key: self._on_drag_update(k, dx, dy))
+        drag.connect("drag-end", lambda _g, _dx, _dy, k=key: self._on_drag_end(k))
+        box.add_controller(drag)
+
+    def _on_drag_begin(self, key: str):
+        if not self.edit_mode:
+            return
+        if key in self.custom_widgets:
+            m = self.custom_widgets[key]["manifest"]
+            self.drag_origin[key] = (int(m.get("x", 1036)), int(m.get("y", 64)))
+            return
+        cfg = self.state["widgets"].get(key, {"x": 24, "y": 64})
+        self.drag_origin[key] = (int(cfg.get("x", 24)), int(cfg.get("y", 64)))
+
+    def _on_drag_update(self, key: str, dx: float, dy: float):
+        if not self.edit_mode or key not in self.drag_origin:
+            return
+        ox, oy = self.drag_origin[key]
+        nx = max(12, int(round((ox + dx) / 16.0) * 16))
+        ny = max(52, int(round((oy + dy) / 16.0) * 16))
+        if key in self.custom_widgets:
+            self.custom_widgets[key]["manifest"]["x"] = nx
+            self.custom_widgets[key]["manifest"]["y"] = ny
+            self.fixed.move(self.custom_widgets[key]["widget"], nx, ny)
+            return
+        self.state["widgets"][key]["x"] = nx
+        self.state["widgets"][key]["y"] = ny
+        self.fixed.move(self.widget_boxes[key], nx, ny)
+
+    def _on_drag_end(self, key: str):
+        if not self.edit_mode:
+            return
+        if key in self.custom_widgets:
+            m = self.custom_widgets[key]["manifest"]
+            p = Path(m.get("_path", str(Path.home() / ".config/nothingarch/custom_widgets" / f"{key}.json")))
+            p.parent.mkdir(parents=True, exist_ok=True)
+            out = {k: v for k, v in m.items() if not k.startswith("_")}
+            p.write_text(json.dumps(out, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            return
+        save_state(self.state)
+
+    def set_edit_mode(self, enabled: bool):
+        self.edit_mode = enabled
+        Gtk4LayerShell.set_layer(
+            self.canvas_win,
+            Gtk4LayerShell.Layer.OVERLAY if enabled else Gtk4LayerShell.Layer.BOTTOM,
+        )
+        Gtk4LayerShell.set_keyboard_mode(
+            self.canvas_win,
+            Gtk4LayerShell.KeyboardMode.ON_DEMAND if enabled else Gtk4LayerShell.KeyboardMode.NONE,
+        )
+        self.edit_toolbar.set_visible(enabled)
+        for key, box in self.widget_boxes.items():
+            if key == "clock":
+                continue
+            box.remove_css_class("w-card")
+            box.remove_css_class("w-card-edit")
+            box.add_css_class("w-card-edit" if enabled else "w-card")
+        for item in self.custom_widgets.values():
+            box = item["widget"]
+            box.remove_css_class("w-card")
+            box.remove_css_class("w-card-edit")
+            box.add_css_class("w-card-edit" if enabled else "w-card")
+
+    def apply_preset(self, name: str):
+        preset = LAYOUT_PRESETS.get(name)
+        if not preset:
+            return
+        self.state["widgets"] = copy.deepcopy(preset)
+        save_state(self.state)
+        self.sync_widget_positions()
+
+    def sync_widget_positions(self):
+        for key, box in self.widget_boxes.items():
+            cfg = self.state["widgets"].get(key, {"enabled": True, "x": 24, "y": 64})
+            box.set_visible(bool(cfg.get("enabled", True)))
+            box.set_opacity(max(0.15, min(1.0, float(cfg.get("opacity", 1.0)))))
+            self.fixed.move(box, int(cfg.get("x", 24)), int(cfg.get("y", 64)))
+        if self.dock_win:
+            self._apply_dock_layout()
+
+    def do_activate(self):
+        PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
+        display = Gdk.Display.get_default()
+        Gtk.StyleContext.add_provider_for_display(
+            display,
+            self.css_provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_USER,
+        )
+        self.apply_css()
+        self._build_canvas()
+        self._build_dock()
+        self.sync_widget_positions()
+        self.update_tick()
+        if not self._bg_started:
+            self._bg_started = True
+            threading.Thread(target=self._bg_probe_loop, daemon=True).start()
+
+        GLib.timeout_add_seconds(2, self.update_tick)
+        try:
+            from gi.repository import GLibUnix
+            GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, self._on_reload)
+            GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, self._on_toggle_edit)
+        except Exception:
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, self._on_reload)
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, self._on_toggle_edit)
+
+    def _build_canvas(self):
+        self.canvas_win = Gtk.ApplicationWindow(application=self)
+        self.canvas_win.set_decorated(False)
+        Gtk4LayerShell.init_for_window(self.canvas_win)
+        Gtk4LayerShell.set_layer(self.canvas_win, Gtk4LayerShell.Layer.BOTTOM)
+        Gtk4LayerShell.set_namespace(self.canvas_win, "nothing-widgets")
+        for edge in (
+            Gtk4LayerShell.Edge.TOP,
+            Gtk4LayerShell.Edge.BOTTOM,
+            Gtk4LayerShell.Edge.LEFT,
+            Gtk4LayerShell.Edge.RIGHT,
+        ):
+            Gtk4LayerShell.set_anchor(self.canvas_win, edge, True)
+        Gtk4LayerShell.set_keyboard_mode(self.canvas_win, Gtk4LayerShell.KeyboardMode.NONE)
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect("key-pressed", lambda _c, k, _kc, _s: self.set_edit_mode(False) if (self.edit_mode and k == Gdk.KEY_Escape) else False)
+        self.canvas_win.add_controller(key_ctrl)
+
+        self.fixed = Gtk.Fixed()
+        self.fixed.add_css_class("nothing-root")
+
+        self.edit_toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.edit_toolbar.add_css_class("edit-bar")
+        self.edit_lbl = Gtk.Label(label=tr(self.state, "edit_banner"))
+        self.edit_lbl.add_css_class("w-row-text")
+        self.edit_toolbar.append(self.edit_lbl)
+        for pname, tkey in (("classic", "preset_classic"), ("minimal", "preset_minimal"), ("studio", "preset_studio")):
+            b = Gtk.Button(label=tr(self.state, tkey))
+            b.add_css_class("cc-chip")
+            b.connect("clicked", lambda _b, p=pname: self.apply_preset(p))
+            self.edit_toolbar.append(b)
+        done_btn = Gtk.Button(label=tr(self.state, "done"))
+        done_btn.add_css_class("cc-chip-on")
+        done_btn.connect("clicked", lambda _b: self.set_edit_mode(False))
+        self.edit_toolbar.append(done_btn)
+        self.edit_toolbar.set_visible(False)
+        self.fixed.put(self.edit_toolbar, 260, 624)
+
+        clock_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.hero_clock_lbl = Gtk.Label(label="00:00")
+        self.hero_clock_lbl.add_css_class("hero-clock")
+        clock_box.append(self.hero_clock_lbl)
+        self._register_widget("clock", clock_box)
+
+        cal_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        cal_card.add_css_class("w-card")
+        cal_card.set_size_request(126, 134)
+        self.cal_month = Gtk.Label(label="ДЕК")
+        self.cal_month.add_css_class("cal-month")
+        self.cal_day = Gtk.Label(label="04")
+        self.cal_day.add_css_class("cal-day")
+        self.cal_week = Gtk.Label(label="ПЯТНИЦА")
+        self.cal_week.add_css_class("cal-week")
+        cal_card.append(self.cal_month)
+        cal_card.append(self.cal_day)
+        cal_card.append(self.cal_week)
+        self._register_widget("calendar", cal_card)
+
+        conn_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        conn_card.add_css_class("w-card")
+        conn_card.set_size_request(174, 134)
+        self.conn_title = Gtk.Label(label=tr(self.state, "connect").upper(), xalign=0)
+        self.conn_title.add_css_class("w-kicker")
+        conn_card.append(self.conn_title)
+
+        self.w_wifi_btn = Gtk.Button()
+        self.w_wifi_btn.add_css_class("conn-pill-on")
+        w_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.w_wifi_ico = make_svg_image("wifi", "dark" if self.is_dark() else "light", 14)
+        w_row.append(self.w_wifi_ico)
+        w_row.append(Gtk.Label(label="Wi-Fi", xalign=0))
+        self.w_wifi_btn.set_child(w_row)
+        self.w_wifi_btn.connect("clicked", lambda _b: None if self.edit_mode else self._toggle_quick_wifi())
+        conn_card.append(self.w_wifi_btn)
+
+        self.w_bt_btn = Gtk.Button()
+        self.w_bt_btn.add_css_class("conn-pill-on")
+        b_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.w_bt_ico = make_svg_image("bluetooth", "dark" if self.is_dark() else "light", 14)
+        b_row.append(self.w_bt_ico)
+        b_row.append(Gtk.Label(label="Bluetooth", xalign=0))
+        self.w_bt_btn.set_child(b_row)
+        self.w_bt_btn.connect("clicked", lambda _b: None if self.edit_mode else self._toggle_quick_bt())
+        conn_card.append(self.w_bt_btn)
+
+        self.conn_sub = Gtk.Label(label="", xalign=0)
+        self.conn_sub.set_visible(False)
+        self._register_widget("connect", conn_card)
+
+        media_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        media_card.add_css_class("w-card")
+        media_card.set_size_request(312, 126)
+        if COVER_FALLBACK.exists():
+            pic = Gtk.Picture.new_for_filename(str(COVER_FALLBACK))
+            pic.set_size_request(94, 94)
+            pic.set_can_shrink(True)
+            media_card.append(pic)
+        m_right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        m_right.set_hexpand(True)
+        self.track_lbl = Gtk.Label(label=tr(self.state, "ready_play"), xalign=0)
+        self.track_lbl.add_css_class("w-row-text")
+        self.track_lbl.set_ellipsize(3)
+        self.artist_lbl = Gtk.Label(label=tr(self.state, "nothing_audio"), xalign=0)
+        self.artist_lbl.add_css_class("w-sub")
+        self.artist_lbl.set_ellipsize(3)
+        m_sp = Gtk.Box()
+        m_sp.set_vexpand(True)
+        m_ctrl = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        m_ctrl.set_halign(Gtk.Align.END)
+        self.play_btn = Gtk.Button()
+        self.play_btn.add_css_class("media-play-btn")
+        self.play_btn.set_child(make_svg_image("play", "dark" if self.is_dark() else "light", 15))
+        self.play_btn.connect("clicked", lambda _b: self.run_cmd(["playerctl", "play-pause"]))
+        next_btn = Gtk.Button()
+        next_btn.add_css_class("media-next-btn")
+        next_btn.set_child(make_svg_image("next", "light" if self.is_dark() else "dark", 14))
+        next_btn.connect("clicked", lambda _b: self.run_cmd(["playerctl", "next"]))
+        self.next_btn = next_btn
+        m_ctrl.append(self.play_btn)
+        m_ctrl.append(next_btn)
+        m_right.append(self.track_lbl)
+        m_right.append(self.artist_lbl)
+        m_right.append(m_sp)
+        m_right.append(m_ctrl)
+        media_card.append(m_right)
+        self._register_widget("media", media_card)
+
+        act_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        act_card.add_css_class("w-card")
+        act_card.set_size_request(312, -1)
+        act_head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.act_kicker = Gtk.Label(label=tr(self.state, "activity"), xalign=0)
+        self.act_kicker.add_css_class("w-kicker")
+        self.act_kicker.set_hexpand(True)
+        self.act_today = Gtk.Label(label=tr(self.state, "today"), xalign=1)
+        self.act_today.add_css_class("w-kicker")
+        act_head.append(self.act_kicker)
+        act_head.append(self.act_today)
+        self.uptime_lbl = Gtk.Label(label="0ч 01м", xalign=0)
+        self.uptime_lbl.add_css_class("w-metric")
+        self.seg_bar = SegmentedBar()
+        self.cpu_lbl = Gtk.Label(label=tr(self.state, "cpu"), xalign=0)
+        self.ram_lbl = Gtk.Label(label=tr(self.state, "memory"), xalign=0)
+        self.pwr_lbl = Gtk.Label(label=tr(self.state, "power"), xalign=0)
+        self.cpu_val = Gtk.Label(label="8%", xalign=1)
+        self.ram_val = Gtk.Label(label="1.0 ГБ", xalign=1)
+        self.bat_val = Gtk.Label(label="100% AC", xalign=1)
+        for v in (self.cpu_val, self.ram_val, self.bat_val):
+            v.add_css_class("w-row-val")
+        act_card.append(act_head)
+        act_card.append(self.uptime_lbl)
+        act_card.append(self.seg_bar)
+        act_card.append(self._dot_row("dot-accent", self.cpu_lbl, self.cpu_val))
+        act_card.append(self._dot_row("dot-fg", self.ram_lbl, self.ram_val))
+        act_card.append(self._dot_row("dot-dim", self.pwr_lbl, self.bat_val))
+        self._register_widget("activity", act_card)
+
+        note_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        note_card.add_css_class("w-card")
+        note_card.set_size_request(290, -1)
+        self.note_kicker = Gtk.Label(label=tr(self.state, "note_title"), xalign=0)
+        self.note_kicker.add_css_class("w-kicker")
+        self.note_body = Gtk.Label(label=self.state.get("note_text", ""), xalign=0, wrap=True)
+        self.note_body.add_css_class("w-row-text")
+        note_card.append(self.note_kicker)
+        note_card.append(self.note_body)
+        self._register_widget("note", note_card)
+        self._load_custom_widgets()
+
+        self.canvas_win.set_child(self.fixed)
+        self.canvas_win.present()
+
+    def _load_custom_widgets(self):
+        for item in list(self.custom_widgets.values()):
+            try:
+                self.fixed.remove(item["widget"])
+            except Exception:
+                pass
+        self.custom_widgets.clear()
+        manifests = {}
+        for folder in (Path("/usr/share/nothingarch/widgets"), Path.home() / ".config/nothingarch/custom_widgets"):
+            if not folder.exists():
+                continue
+            for p in sorted(folder.glob("*.json")):
+                try:
+                    data = json.loads(p.read_text(encoding="utf-8"))
+                    if not data.get("enabled", True):
+                        continue
+                    wid = str(data.get("id") or p.stem)
+                    data["id"] = wid
+                    data["_path"] = str(p)
+                    manifests[wid] = data
+                except Exception:
+                    pass
+        iv = "light" if self.is_dark() else "dark"
+        for wid, m in manifests.items():
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            card.add_css_class("w-card-edit" if self.edit_mode else "w-card")
+            sz = m.get("size", "2x1")
+            w_px = 144 if sz == "1x1" else 284
+            h_px = 216 if sz == "2x2" else 118
+            card.set_size_request(w_px, h_px)
+
+            head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            ico_name = m.get("icon", "apps")
+            head.append(make_svg_image(ico_name, "red" if m.get("style") == "crimson" else iv, 18))
+            t_lbl = Gtk.Label(label=str(m.get("title", wid)), xalign=0)
+            t_lbl.add_css_class("w-kicker")
+            t_lbl.set_hexpand(True)
+            head.append(t_lbl)
+            card.append(head)
+
+            val_lbl = Gtk.Label(label=str(m.get("value", "●")), xalign=0)
+            val_lbl.add_css_class("w-metric")
+            sub_lbl = Gtk.Label(label=str(m.get("subtitle", "")), xalign=0, wrap=True)
+            sub_lbl.add_css_class("w-sub")
+            card.append(val_lbl)
+            card.append(sub_lbl)
+
+            click_cmd = str(m.get("click_cmd", "")).strip()
+            if click_cmd:
+                ck = Gtk.GestureClick()
+                ck.connect("released", lambda *_a, c=click_cmd: None if self.edit_mode else self.run_cmd(["sh", "-c", c]))
+                card.add_controller(ck)
+
+            self._attach_draggable(wid, card)
+            self.fixed.put(card, int(m.get("x", 1036)), int(m.get("y", 64)))
+            self.custom_widgets[wid] = {"manifest": m, "widget": card, "val_lbl": val_lbl}
+
+    def _toggle_quick_wifi(self):
+        cur = self.w_wifi_btn.has_css_class("conn-pill-on")
+        self.run_cmd(["nmcli", "radio", "wifi", "off" if cur else "on"])
+        self._set_conn_pill(self.w_wifi_btn, self.w_wifi_ico, "wifi", not cur)
+
+    def _toggle_quick_bt(self):
+        cur = self.w_bt_btn.has_css_class("conn-pill-on")
+        self.run_cmd(["bluetoothctl", "power", "off" if cur else "on"])
+        self._set_conn_pill(self.w_bt_btn, self.w_bt_ico, "bluetooth", not cur)
+
+    def _set_conn_pill(self, btn: Gtk.Button, img: Gtk.Image, name: str, on: bool):
+        btn.remove_css_class("conn-pill-on")
+        btn.remove_css_class("conn-pill-off")
+        btn.add_css_class("conn-pill-on" if on else "conn-pill-off")
+        inv = "dark" if self.is_dark() else "light"
+        norm = "light" if self.is_dark() else "dark"
+        p = svg_path(name, inv if on else norm)
+        if os.path.exists(p):
+            img.set_from_file(p)
+
+    def _register_widget(self, key: str, widget: Gtk.Widget):
+        self.widget_boxes[key] = widget
+        self._attach_draggable(key, widget)
+        cfg = self.state["widgets"].get(key, {"x": 24, "y": 64})
+        self.fixed.put(widget, int(cfg.get("x", 24)), int(cfg.get("y", 64)))
+
+    def _dot_row(self, dot_cls: str, lbl: Gtk.Label, val_lbl: Gtk.Label) -> Gtk.Box:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        dot = Gtk.Label(label="●")
+        dot.add_css_class(dot_cls)
+        lbl.add_css_class("w-row-text")
+        lbl.set_hexpand(True)
+        row.append(dot)
+        row.append(lbl)
+        row.append(val_lbl)
+        return row
+
+    def _build_dock(self):
+        self.dock_hide_timer = None
+        self.bar_revealed = False
+        self.bar_hide_timer = None
+
+        self.dock_win = Gtk.ApplicationWindow(application=self)
+        self.dock_win.set_decorated(False)
+        self.dock_win.set_resizable(False)
+        Gtk4LayerShell.init_for_window(self.dock_win)
+        Gtk4LayerShell.set_layer(self.dock_win, Gtk4LayerShell.Layer.TOP)
+        Gtk4LayerShell.set_namespace(self.dock_win, "nothing-dock")
+        Gtk4LayerShell.set_anchor(self.dock_win, Gtk4LayerShell.Edge.BOTTOM, True)
+        Gtk4LayerShell.set_keyboard_mode(self.dock_win, Gtk4LayerShell.KeyboardMode.NONE)
+
+        self.dock_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.dock_box.set_halign(Gtk.Align.CENTER)
+        motion = Gtk.EventControllerMotion()
+        motion.connect("enter", lambda *_a: self._reveal_dock())
+        motion.connect("leave", lambda *_a: self._schedule_hide_dock())
+        self.dock_win.add_controller(motion)
+
+        self.dock_hotspot = Gtk.ApplicationWindow(application=self)
+        self.dock_hotspot.set_decorated(False)
+        self.dock_hotspot.set_resizable(False)
+        Gtk4LayerShell.init_for_window(self.dock_hotspot)
+        Gtk4LayerShell.set_layer(self.dock_hotspot, Gtk4LayerShell.Layer.OVERLAY)
+        Gtk4LayerShell.set_namespace(self.dock_hotspot, "nothing-dock-hotspot")
+        Gtk4LayerShell.set_anchor(self.dock_hotspot, Gtk4LayerShell.Edge.BOTTOM, True)
+        Gtk4LayerShell.set_anchor(self.dock_hotspot, Gtk4LayerShell.Edge.LEFT, True)
+        Gtk4LayerShell.set_anchor(self.dock_hotspot, Gtk4LayerShell.Edge.RIGHT, True)
+        Gtk4LayerShell.set_keyboard_mode(self.dock_hotspot, Gtk4LayerShell.KeyboardMode.NONE)
+        hs_box = Gtk.Box()
+        hs_box.add_css_class("dock-hotspot")
+        hs_motion = Gtk.EventControllerMotion()
+        hs_motion.connect("enter", lambda *_a: self._reveal_dock())
+        self.dock_hotspot.add_controller(hs_motion)
+        self.dock_hotspot.set_child(hs_box)
+
+        self.bar_hotspot = Gtk.ApplicationWindow(application=self)
+        self.bar_hotspot.set_decorated(False)
+        self.bar_hotspot.set_resizable(False)
+        Gtk4LayerShell.init_for_window(self.bar_hotspot)
+        Gtk4LayerShell.set_layer(self.bar_hotspot, Gtk4LayerShell.Layer.OVERLAY)
+        Gtk4LayerShell.set_namespace(self.bar_hotspot, "nothing-bar-hotspot")
+        Gtk4LayerShell.set_anchor(self.bar_hotspot, Gtk4LayerShell.Edge.TOP, True)
+        Gtk4LayerShell.set_anchor(self.bar_hotspot, Gtk4LayerShell.Edge.LEFT, True)
+        Gtk4LayerShell.set_anchor(self.bar_hotspot, Gtk4LayerShell.Edge.RIGHT, True)
+        Gtk4LayerShell.set_keyboard_mode(self.bar_hotspot, Gtk4LayerShell.KeyboardMode.NONE)
+        top_box = Gtk.Box()
+        top_box.add_css_class("dock-hotspot")
+        top_motion = Gtk.EventControllerMotion()
+        top_motion.connect("enter", lambda *_a: self._reveal_top_bar())
+        top_motion.connect("leave", lambda *_a: self._schedule_hide_top_bar())
+        self.bar_hotspot.add_controller(top_motion)
+        self.bar_hotspot.set_child(top_box)
+
+        dock_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        dock_wrap.set_margin_top(12)
+        dock_wrap.set_halign(Gtk.Align.CENTER)
+        dock_wrap.append(self.dock_box)
+        self.dock_win.set_child(dock_wrap)
+        self._populate_dock()
+        self._apply_dock_layout()
+
+    def _reveal_dock(self):
+        if self.dock_hide_timer is not None:
+            GLib.source_remove(self.dock_hide_timer)
+            self.dock_hide_timer = None
+        if self.state.get("dock_visible", True):
+            self.dock_win.set_visible(True)
+
+    def _schedule_hide_dock(self):
+        if not self.state.get("dock_autohide", False):
+            return
+        if self.dock_hide_timer is not None:
+            GLib.source_remove(self.dock_hide_timer)
+
+        def _hide():
+            self.dock_hide_timer = None
+            if self.state.get("dock_autohide", False):
+                self.dock_win.set_visible(False)
+            return False
+
+        self.dock_hide_timer = GLib.timeout_add(450, _hide)
+
+    def _reveal_top_bar(self):
+        if not self.state.get("bar_autohide", False):
+            return
+        if self.bar_hide_timer is not None:
+            GLib.source_remove(self.bar_hide_timer)
+            self.bar_hide_timer = None
+        if not self.bar_revealed:
+            self.bar_revealed = True
+            self.run_cmd(["pkill", "-SIGUSR1", "waybar"])
+
+    def _schedule_hide_top_bar(self):
+        if not self.state.get("bar_autohide", False):
+            return
+        if self.bar_hide_timer is not None:
+            GLib.source_remove(self.bar_hide_timer)
+
+        def _hide():
+            self.bar_hide_timer = None
+            if self.bar_revealed and self.state.get("bar_autohide", False):
+                self.bar_revealed = False
+                self.run_cmd(["pkill", "-SIGUSR1", "waybar"])
+            return False
+
+        self.bar_hide_timer = GLib.timeout_add(2200, _hide)
+
+    def _apply_dock_layout(self):
+        style = self.state.get("dock_style", "glass_pill")
+        visible = bool(self.state.get("dock_visible", True))
+        dock_auto = bool(self.state.get("dock_autohide", False))
+        bar_auto = bool(self.state.get("bar_autohide", False))
+
+        for cls in ("dock-shell", "dock-shell-windows_bar", "dock-shell-nothing_dots", "dock-shell-compact_rail"):
+            self.dock_box.remove_css_class(cls)
+        if style == "windows_bar":
+            self.dock_box.add_css_class("dock-shell-windows_bar")
+            Gtk4LayerShell.set_anchor(self.dock_win, Gtk4LayerShell.Edge.LEFT, True)
+            Gtk4LayerShell.set_anchor(self.dock_win, Gtk4LayerShell.Edge.RIGHT, True)
+            Gtk4LayerShell.set_margin(self.dock_win, Gtk4LayerShell.Edge.BOTTOM, 0)
+        else:
+            self.dock_box.add_css_class("dock-shell" if style == "glass_pill" else f"dock-shell-{style}")
+            Gtk4LayerShell.set_anchor(self.dock_win, Gtk4LayerShell.Edge.LEFT, False)
+            Gtk4LayerShell.set_anchor(self.dock_win, Gtk4LayerShell.Edge.RIGHT, False)
+            Gtk4LayerShell.set_margin(self.dock_win, Gtk4LayerShell.Edge.BOTTOM, 8 if style == "compact_rail" else 14)
+
+        self.dock_hotspot.set_visible(visible and dock_auto)
+        self.dock_win.set_visible(visible and not dock_auto)
+        if visible and not dock_auto:
+            Gtk4LayerShell.auto_exclusive_zone_enable(self.dock_win)
+        else:
+            Gtk4LayerShell.set_exclusive_zone(self.dock_win, 0)
+        self.bar_hotspot.set_visible(bar_auto)
+        if not bar_auto:
+            self.bar_revealed = False
+
+    def _set_dock_wave(self, active_idx: int):
+        allow_wave = (
+            bool(self.state.get("dock_magnify", True))
+            and bool(self.state.get("animations_enabled", True))
+            and not bool(self.state.get("low_end_mode", False))
+        )
+        for i, b in enumerate(getattr(self, "dock_buttons", [])):
+            b.remove_css_class("dock-btn-near")
+            b.remove_css_class("dock-btn-far")
+            if allow_wave and active_idx >= 0:
+                dist = abs(i - active_idx)
+                if dist == 1:
+                    b.add_css_class("dock-btn-near")
+                elif dist == 2:
+                    b.add_css_class("dock-btn-far")
+
+    def _populate_dock(self):
+        while child := self.dock_box.get_first_child():
+            self.dock_box.remove(child)
+        self.dock_buttons = []
+        self._dock_dots = {}
+        variant = "light" if self.is_dark() else "dark"
+        style = self.state.get("dock_style", "glass_pill")
+        dock_sz = self.state.get("dock_size", "standard")
+        btn_cls = "dock-btn-round" if style == "nothing_dots" else "dock-btn-compact" if style == "compact_rail" else "dock-btn"
+        base_ico = 16 if dock_sz == "compact" else 23 if dock_sz == "large" else 20
+        ico_sz = max(15, base_ico - 3) if style == "compact_rail" else base_ico
+        show_ai_dock = (
+            bool(self.state.get("agent_enabled", True))
+            and bool(self.state.get("agent_show_dock_icon", False))
+            and not bool(self.state.get("agent_silent_mode", True))
+        )
+        items = [
+            ("apps", "tip_apps", ["rofi", "-show", "drun"]),
+            ("browser", "tip_browser", ["firefox"]),
+            ("terminal", "tip_terminal", ["nothing-terminal"]),
+            ("files", "tip_files", ["nothing-files"]),
+            ("store", "tip_store", ["nothing-store"]),
+            ("ecosystem", "tip_ecosystem", ["nothing-ecosystem"]),
+            ("vpn", "tip_vpn", ["nothing-vpn"]),
+            ("vm", "tip_vm", ["nothing-vm"]),
+            ("layout", "tip_edit", None),
+            ("settings", "tip_settings", ["nothing-settings"]),
+            ("theme", "tip_theme", ["nothing-theme", "toggle"]),
+        ]
+        if show_ai_dock:
+            items.insert(7, ("ai", "tip_ai", ["nothing-ai", "--agent"]))
+        for idx, (ico_name, tip_key, cmd) in enumerate(items):
+            btn = Gtk.Button()
+            btn.add_css_class(btn_cls)
+            btn.set_tooltip_text(tr(self.state, tip_key))
+            btn.set_child(make_svg_image(ico_name, variant, ico_sz))
+            bm = Gtk.EventControllerMotion()
+            bm.connect("enter", lambda *_a, i=idx: self._set_dock_wave(i))
+            bm.connect("leave", lambda *_a: self._set_dock_wave(-1))
+            btn.add_controller(bm)
+            if cmd is None:
+                btn.connect("clicked", lambda _b: self.set_edit_mode(not self.edit_mode))
+            else:
+                btn.connect("clicked", lambda _b, c=cmd: self.run_cmd(c))
+            self.dock_buttons.append(btn)
+            slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+            slot.set_halign(Gtk.Align.CENTER)
+            slot.append(btn)
+            dot = Gtk.Box()
+            dot.add_css_class("dock-dot")
+            if ico_name in self._running_apps:
+                dot.add_css_class("dock-dot-active")
+            dot.set_halign(Gtk.Align.CENTER)
+            slot.append(dot)
+            self._dock_dots[ico_name] = dot
+            self.dock_box.append(slot)
+
+    def _on_reload(self):
+        self.apply_css()
+        self._hw_cache = load_hardware(self.state)
+        self._last_play_key = None
+        self._last_seg_key = None
+        self.sync_widget_positions()
+        self._load_custom_widgets()
+        self._populate_dock()
+        self._apply_dock_layout()
+        self.conn_title.set_label(tr(self.state, "connect").upper())
+        self._set_conn_pill(self.w_wifi_btn, self.w_wifi_ico, "wifi", self.w_wifi_btn.has_css_class("conn-pill-on"))
+        self._set_conn_pill(self.w_bt_btn, self.w_bt_ico, "bluetooth", self.w_bt_btn.has_css_class("conn-pill-on"))
+        self.act_kicker.set_label(tr(self.state, "activity"))
+        self.act_today.set_label(tr(self.state, "today"))
+        self.cpu_lbl.set_label(tr(self.state, "cpu"))
+        self.ram_lbl.set_label(tr(self.state, "memory"))
+        self.pwr_lbl.set_label(tr(self.state, "power"))
+        self.note_kicker.set_label(tr(self.state, "note_title"))
+        self.note_body.set_label(self.state.get("note_text", ""))
+        self.next_btn.set_child(make_svg_image("next", "light" if self.is_dark() else "dark", 14))
+        self.update_tick()
+        return True
+
+    def _on_toggle_edit(self):
+        self.set_edit_mode(not self.edit_mode)
+        return True
+
+    def update_tick(self):
+        now = datetime.datetime.now()
+        lang = self.state.get("language", "ru")
+        mon_s, day_s, week_s, _full = format_date_parts(now, lang)
+        self.hero_clock_lbl.set_label(now.strftime("%H:%M"))
+        self.cal_month.set_label(mon_s)
+        self.cal_day.set_label(day_s)
+        self.cal_week.set_label(week_s)
+
+        cpu = self.read_cpu_percent()
+        ram_pct, ram_str = self.read_mem_info()
+        is_laptop = self._hw_cache.get("effective", "laptop") == "laptop"
+
+        self.uptime_lbl.set_label(self.read_uptime())
+        self.cpu_val.set_label(f"{int(round(cpu))}%")
+        self.ram_val.set_label(ram_str)
+        if is_laptop:
+            bat, st = self.read_battery()
+            self.pwr_lbl.set_label(tr(self.state, "power"))
+            self.bat_val.set_label(f"{bat}% {st}")
+            self.conn_sub.set_label(f"{self._profile_cache} · {bat}%")
+        else:
+            temp = self.read_cpu_temp()
+            self.pwr_lbl.set_label("Температура" if lang == "ru" else "Temp")
+            self.bat_val.set_label(f"{temp}°C · ПК" if lang == "ru" else f"{temp}°C · PC")
+            self.conn_sub.set_label(f"ПК · {self._profile_cache}" if lang == "ru" else f"PC · {self._profile_cache}")
+        seg_key = (int(round(cpu)), int(round(ram_pct)), self.is_dark(), self.state.get("accent", "#d71921"))
+        if seg_key != self._last_seg_key:
+            self._last_seg_key = seg_key
+            self.seg_bar.set_values(
+                max(0.10, cpu / 100.0),
+                max(0.16, ram_pct / 100.0),
+                self.is_dark(),
+                self.state.get("accent", "#d71921"),
+            )
+
+        status, artist, title = self._media_cache
+        self.track_lbl.set_label(title)
+        self.artist_lbl.set_label(artist)
+        inv = "dark" if self.is_dark() else "light"
+        play_key = (status == "Playing", inv)
+        if play_key != self._last_play_key:
+            self._last_play_key = play_key
+            self.play_btn.set_child(make_svg_image("pause" if status == "Playing" else "play", inv, 15))
+        for ico_key, dot in self._dock_dots.items():
+            active = ico_key in self._running_apps
+            if active and not dot.has_css_class("dock-dot-active"):
+                dot.add_css_class("dock-dot-active")
+            elif not active and dot.has_css_class("dock-dot-active"):
+                dot.remove_css_class("dock-dot-active")
+        return True
+
+
+def main():
+    app = NothingDesktopShell()
+    app.run(None)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt -q; then
+    export GSK_RENDERER="${GSK_RENDERER:-cairo}"
+fi
+
+if command -v nautilus >/dev/null 2>&1; then
+    exec nautilus "$@"
+fi
+
+if command -v thunar >/dev/null 2>&1; then
+    exec thunar "$@"
+fi
+
+exec nothing-terminal -e sh -c 'ls -lah --color=auto; exec "${SHELL:-/usr/bin/zsh}"'

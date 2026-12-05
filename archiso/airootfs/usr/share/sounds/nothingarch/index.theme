@@ -1,0 +1,8 @@
+[Sound Theme]
+Name=NothingArch
+Comment=Minimal dot-matrix tactile audio cues for NothingArch
+Inherits=freedesktop
+Directories=stereo
+
+[stereo]
+OutputProfile=stereo

@@ -1,0 +1,5 @@
+@define-color island_bg rgba(248, 250, 255, 0.74);
+@define-color border_color rgba(255, 255, 255, 0.80);
+@define-color fg_primary #0e1015;
+@define-color fg_dim #565c6b;
+@define-color accent_red #d71921;

@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "/usr/local/lib/nothingarch")
+from theme_css import load_state
+
+
+def is_running(pattern: str) -> bool:
+    return subprocess.run(
+        ["pgrep", "-f", pattern],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    ).returncode == 0
+
+
+def spawn(cmd: list) -> None:
+    try:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+
+def load_eco() -> dict:
+    p = Path.home() / ".config" / "nothingarch" / "ecosystem.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def has_kdeconnect_devices() -> bool:
+    d = Path.home() / ".config" / "kdeconnect"
+    if not d.exists():
+        return False
+    for entry in d.iterdir():
+        if entry.is_dir() and (entry / "certificate.pem").exists():
+            return True
+    return False
+
+
+def main() -> None:
+    state = load_state()
+    eco = load_eco()
+    low_end = bool(state.get("low_end_mode", False))
+
+    if bool(state.get("agent_enabled", True)) and not bool(state.get("agent_silent_mode", True)) and not low_end:
+        if not is_running("nothing-agentd daemon"):
+            spawn(["nothing-agentd", "daemon"])
+    else:
+        subprocess.run(["pkill", "-f", "nothing-agentd daemon"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    if bool(eco.get("mesh_sync", False)) and not low_end:
+        if not is_running("nothing-mesh-daemon"):
+            spawn(["nothing-mesh-daemon"])
+    else:
+        subprocess.run(["pkill", "-f", "nothing-mesh-daemon"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    if bool(eco.get("proximity_unlock", False)) and not low_end:
+        if not is_running("nothing-proximity-daemon"):
+            spawn(["nothing-proximity-daemon"])
+    else:
+        subprocess.run(["pkill", "-f", "nothing-proximity-daemon"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    kdec_needed = (bool(eco.get("glyph_mirror", False)) and has_kdeconnect_devices()) or bool(eco.get("kdeconnect_enabled", False))
+    if kdec_needed and not low_end and os.path.exists("/usr/lib/kdeconnectd"):
+        if not is_running("/usr/lib/kdeconnectd"):
+            spawn(["/usr/lib/kdeconnectd"])
+    else:
+        subprocess.run(["pkill", "-x", "kdeconnectd"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+if __name__ == "__main__":
+    main()

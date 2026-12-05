@@ -1,0 +1,783 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+STATE_DIR="$HOME/.config/nothingarch"
+STATE_FILE="$STATE_DIR/state.json"
+WALL_DIR="/usr/share/backgrounds/nothingarch"
+
+mkdir -p "$STATE_DIR"
+
+read_field() {
+    python3 - "$STATE_FILE" "$1" "$2" <<'PYEOF'
+import json, sys
+sys.path.insert(0, "/usr/local/lib/nothingarch")
+from theme_css import load_state
+st = load_state()
+print(st.get(sys.argv[2], sys.argv[3]))
+PYEOF
+}
+
+write_field() {
+    python3 - "$STATE_FILE" "$1" "$2" <<'PYEOF'
+import sys
+sys.path.insert(0, "/usr/local/lib/nothingarch")
+from theme_css import load_state, save_state
+st = load_state()
+st[sys.argv[2]] = sys.argv[3]
+save_state(st)
+PYEOF
+}
+
+sync_configs() {
+    python3 - <<'PYEOF'
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "/usr/local/lib/nothingarch")
+from theme_css import hex_to_rgb, load_hardware, load_state
+
+st = load_state()
+hw = load_hardware(st)
+theme = st.get("theme", "dark")
+accent = st.get("accent", "#d71921")
+ar, ag, ab = hex_to_rgb(accent)
+acc_hex = f"{ar:02x}{ag:02x}{ab:02x}"
+op = max(0.24, min(0.92, float(st.get("glass_opacity", 0.56))))
+blur_size = max(0, min(16, int(st.get("blur_size", 10))))
+blur_passes = max(1, min(5, int(st.get("blur_passes", 4))))
+rounding = max(8, min(32, int(st.get("rounding", 22))))
+gaps_in = max(0, min(24, int(st.get("gaps_in", 6))))
+gaps_out = max(0, min(48, int(st.get("gaps_out", 12))))
+bar_style = st.get("bar_style", "island")
+kb_toggle = st.get("kb_toggle", "grp:alt_shift_toggle")
+wall = st.get("wallpaper", "liquid")
+device_profile = hw.get("effective", "desktop")
+gestures_enabled = "true" if st.get("gestures_enabled", True) else "false"
+gesture_invert = "true" if st.get("gesture_invert", True) else "false"
+gesture_distance = max(180, min(480, int(st.get("gesture_distance", 300))))
+gesture_3up = st.get("gesture_3up", "window_overview")
+gesture_4pinch = st.get("gesture_4pinch", "launchpad")
+animation_style = st.get("animation_style", "mac_spring")
+animations_enabled = "true" if st.get("animations_enabled", True) else "false"
+animation_speed = max(0.5, min(2.0, float(st.get("animation_speed", 1.0))))
+window_anim_style = st.get("window_anim_style", "popin")
+workspace_anim_style = st.get("workspace_anim_style", "slide")
+dim_inactive = "true" if st.get("dim_inactive", True) else "false"
+low_end_mode = "true" if st.get("low_end_mode", False) else "false"
+border_style = st.get("border_style", "gradient")
+border_width = 0 if border_style == "none" else max(0, min(3, int(st.get("border_width", 1))))
+window_opacity = max(0.80, min(1.0, float(st.get("window_opacity", 0.98))))
+mouse_accel = st.get("mouse_accel", "flat")
+mouse_sensitivity = max(-0.8, min(0.8, float(st.get("mouse_sensitivity", 0.0))))
+
+home = Path.home()
+cfg = home / ".config"
+
+hypr_dir = cfg / "hypr" / "themes"
+hypr_dir.mkdir(parents=True, exist_ok=True)
+if theme == "light":
+    grad_b = f'{{ colors = {{ "rgba({acc_hex}ee)", "rgba(18202c99)" }}, angle = 45 }}'
+    min_b = '"rgba(20243066)"'
+    inactive_b = '"rgba(c8ccd8bb)"'
+    shadow = "0x26000000"
+else:
+    grad_b = f'{{ colors = {{ "rgba({acc_hex}ee)", "rgba(ffffff99)" }}, angle = 45 }}'
+    min_b = '"rgba(ffffff44)"'
+    inactive_b = '"rgba(ffffff28)"'
+    shadow = "0x99000000"
+
+if border_style == "accent":
+    active_b = f'"rgba({acc_hex}ee)"'
+elif border_style == "minimal":
+    active_b = min_b
+elif border_style == "none":
+    active_b = '"rgba(00000000)"'
+    inactive_b = '"rgba(00000000)"'
+else:
+    active_b = grad_b
+
+import subprocess as _sp
+is_vm_lua = "true" if _sp.run(["systemd-detect-virt", "-q"], stdout=_sp.DEVNULL, stderr=_sp.DEVNULL).returncode == 0 else "false"
+(hypr_dir / "current.lua").write_text(
+    f"return {{\n"
+    f"    active_border = {active_b},\n"
+    f"    inactive_border = {inactive_b},\n"
+    f"    border_width = {border_width},\n"
+    f"    window_opacity = {window_opacity:.2f},\n"
+    f"    dim_inactive = {dim_inactive},\n"
+    f"    low_end_mode = {low_end_mode},\n"
+    f"    shadow = {shadow},\n"
+    f"    blur_size = {blur_size},\n"
+    f"    blur_passes = {blur_passes},\n"
+    f"    rounding = {rounding},\n"
+    f"    gaps_in = {gaps_in},\n"
+    f"    gaps_out = {gaps_out},\n"
+    f"    kb_toggle = \"{kb_toggle}\",\n"
+    f"    device_profile = \"{device_profile}\",\n"
+    f"    is_vm = {is_vm_lua},\n"
+    f"    gestures_enabled = {gestures_enabled},\n"
+    f"    gesture_invert = {gesture_invert},\n"
+    f"    gesture_distance = {gesture_distance},\n"
+    f"    gesture_3up = \"{gesture_3up}\",\n"
+    f"    gesture_4pinch = \"{gesture_4pinch}\",\n"
+    f"    animations_enabled = {animations_enabled},\n"
+    f"    animation_style = \"{animation_style}\",\n"
+    f"    animation_speed = {animation_speed:.2f},\n"
+    f"    window_anim_style = \"{window_anim_style}\",\n"
+    f"    workspace_anim_style = \"{workspace_anim_style}\",\n"
+    f"    mouse_accel = \"{mouse_accel}\",\n"
+    f"    mouse_sensitivity = {mouse_sensitivity:.2f},\n"
+    f"}}\n",
+    encoding="utf-8",
+)
+
+waybar_dir = cfg / "waybar" / "themes"
+waybar_dir.mkdir(parents=True, exist_ok=True)
+bar_autohide = bool(st.get("bar_autohide", False))
+if theme == "light":
+    wb_bg = f"rgba(248, 250, 255, {min(0.88, op + 0.18):.2f})"
+    wb_border = "rgba(255, 255, 255, 0.80)"
+    wb_fg = "#0e1015"
+    wb_dim = "#565c6b"
+else:
+    wb_bg = f"rgba(14, 16, 22, {min(0.84, op + 0.14):.2f})"
+    wb_border = "rgba(255, 255, 255, 0.22)"
+    wb_fg = "#ffffff"
+    wb_dim = "#8d92a0"
+
+if bar_style == "split":
+    bar_extra_css = (
+        ".modules-left, .modules-center, .modules-right { "
+        "background-color: @island_bg; border: 1px solid @border_color; border-radius: 999px; "
+        "padding: 0 12px; margin: 0 6px; "
+        "box-shadow: inset 0 1px 0 rgba(255,255,255,0.22), 0 8px 22px rgba(0,0,0,0.24); }\n"
+    )
+elif bar_style == "bar":
+    bar_extra_css = (
+        "window#waybar { background-color: @island_bg; border-bottom: 1px solid @border_color; }\n"
+        ".modules-center, .modules-left, .modules-right { background: transparent; border: none; border-radius: 0; box-shadow: none; padding: 0 10px; }\n"
+    )
+elif bar_style == "minimal":
+    bar_extra_css = (
+        ".modules-center, .modules-left, .modules-right { background: transparent; border: none; box-shadow: none; padding: 0 10px; }\n"
+        "#clock { font-family: 'Doto', 'JetBrainsMono Nerd Font', monospace; font-size: 14px; font-weight: 900; }\n"
+    )
+else:
+    bar_extra_css = ".modules-center { border-radius: 999px; }\n"
+
+(waybar_dir / "current.css").write_text(
+    f"@define-color island_bg {wb_bg};\n"
+    f"@define-color border_color {wb_border};\n"
+    f"@define-color fg_primary {wb_fg};\n"
+    f"@define-color fg_dim {wb_dim};\n"
+    f"@define-color accent_red {accent};\n"
+    f"{bar_extra_css}",
+    encoding="utf-8",
+)
+
+import json as _json
+
+right_hw = ["battery"] if device_profile == "laptop" else ["cpu", "temperature"]
+wb_cfg = {
+    "layer": "top",
+    "position": "top",
+    "height": 34 if bar_style == "minimal" else 36,
+    "margin-top": 0 if bar_style == "bar" else 10,
+    "margin-left": 0 if bar_style == "bar" else 12,
+    "margin-right": 0 if bar_style == "bar" else 12,
+    "spacing": 0,
+    "ipc": True,
+    "hyprland/workspaces": {
+        "format": "{icon}",
+        "format-icons": {"active": "━━", "default": "•", "empty": "•"},
+        "persistent-workspaces": {"*": 4},
+        "on-click": "activate",
+    },
+    "custom/notification": {
+        "format": "󰂚",
+        "tooltip-format": "Уведомления (Super+N)",
+        "on-click": "swaync-client -t -sw",
+        "on-click-right": "swaync-client -d -sw",
+    },
+    "custom/agent": {
+        "format": "✦ ИИ",
+        "tooltip-format": "Nothing OS Agent (Super+I)",
+        "on-click": "nothing-ai --agent",
+    },
+    "clock": {
+        "format": "{:%H : %M}",
+        "tooltip-format": "{:%A, %d %B %Y}",
+        "on-click": "nothing-control-center",
+        "on-click-right": "nothing-settings",
+    },
+    "network": {
+        "format-wifi": "󰖩",
+        "format-ethernet": "󰈀",
+        "format-disconnected": "󰖪",
+        "tooltip-format": "Сеть: {essid} ({ipaddr})",
+        "tooltip-format-ethernet": "Сеть: {ipaddr}",
+        "tooltip-format-disconnected": "Нет подключения",
+        "on-click": "nothing-control-center",
+    },
+    "bluetooth": {
+        "format": "󰂯",
+        "format-disabled": "󰂲",
+        "format-connected": "󰂱",
+        "tooltip-format": "Bluetooth: {status}",
+        "tooltip-format-connected": "Bluetooth: {device_alias}",
+        "on-click": "nothing-control-center",
+    },
+    "pulseaudio": {
+        "format": "󰕾  {volume}%",
+        "format-muted": "󰝟  0%",
+        "tooltip-format": "Громкость: {volume}%",
+        "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+        "on-click-right": "nothing-control-center",
+        "scroll-step": 5,
+    },
+    "battery": {
+        "states": {"warning": 25, "critical": 15},
+        "format": "󰁹  {capacity}%",
+        "format-charging": "󰂄  {capacity}%",
+        "format-plugged": "󰚥  {capacity}%",
+        "tooltip-format": "Заряд: {capacity}% ({timeTo})",
+    },
+    "cpu": {
+        "interval": 4,
+        "format": "󰍛  {usage}%",
+        "tooltip-format": "Процессор: {usage}%",
+        "on-click": "nothing-settings --tab=device",
+    },
+    "temperature": {
+        "interval": 5,
+        "critical-threshold": 82,
+        "format": "󰔏  {temperatureC}°C",
+        "tooltip-format": "Температура: {temperatureC}°C",
+    },
+}
+show_agent_bar = bool(st.get("agent_enabled", True)) and bool(st.get("agent_show_bar_pill", False)) and not bool(st.get("agent_silent_mode", True))
+if bar_style in {"split", "bar", "minimal"}:
+    wb_cfg["modules-left"] = ["hyprland/workspaces"] + (["custom/agent"] if show_agent_bar else [])
+    wb_cfg["modules-center"] = ["clock"]
+    wb_cfg["modules-right"] = ["custom/notification", "network", "bluetooth", "pulseaudio"] + right_hw
+else:
+    wb_cfg["modules-left"] = []
+    wb_cfg["modules-center"] = ["hyprland/workspaces"] + (["custom/agent"] if show_agent_bar else []) + ["custom/notification", "clock", "network", "bluetooth", "pulseaudio"] + right_hw
+    wb_cfg["modules-right"] = []
+
+if bar_autohide:
+    wb_cfg["mode"] = "hide"
+    wb_cfg["start_hidden"] = True
+    wb_cfg["exclusive"] = False
+else:
+    wb_cfg["mode"] = "dock"
+    wb_cfg["exclusive"] = True
+
+(cfg / "waybar" / "config.jsonc").write_text(_json.dumps(wb_cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+swaync_dir = cfg / "swaync" / "themes"
+swaync_dir.mkdir(parents=True, exist_ok=True)
+if theme == "light":
+    sn_surf = f"rgba(250, 251, 255, {min(0.90, op + 0.22):.2f})"
+    sn_elev = "rgba(14, 18, 26, 0.08)"
+    sn_bord = "rgba(255, 255, 255, 0.78)"
+    sn_fg = "#0e1015"
+    sn_sec = "#525765"
+else:
+    sn_surf = f"rgba(16, 18, 24, {min(0.88, op + 0.20):.2f})"
+    sn_elev = "rgba(255, 255, 255, 0.10)"
+    sn_bord = "rgba(255, 255, 255, 0.22)"
+    sn_fg = "#ffffff"
+    sn_sec = "#a8adb8"
+
+(swaync_dir / "current.css").write_text(
+    f"@define-color bg_surface {sn_surf};\n"
+    f"@define-color bg_elevated {sn_elev};\n"
+    f"@define-color border_color {sn_bord};\n"
+    f"@define-color fg_primary {sn_fg};\n"
+    f"@define-color fg_secondary {sn_sec};\n"
+    f"@define-color accent_red {accent};\n",
+    encoding="utf-8",
+)
+
+rofi_dir = cfg / "rofi" / "themes"
+rofi_dir.mkdir(parents=True, exist_ok=True)
+alpha_hex = f"{int(round(min(0.90, op + 0.20) * 255)):02x}"
+if theme == "light":
+    r_bg = f"#f6f7fb{alpha_hex}"
+    r_surf = "#e8ebf2cc"
+    r_bord = "#ffffffcc"
+    r_fg = "#0e1015"
+    r_muted = "#555b69"
+    r_pill = "#101218"
+    r_pill_fg = "#ffffff"
+else:
+    r_bg = f"#0e1016{alpha_hex}"
+    r_surf = "#ffffff18"
+    r_bord = "#ffffff38"
+    r_fg = "#ffffff"
+    r_muted = "#9da3b0"
+    r_pill = "#ffffff"
+    r_pill_fg = "#0a0b0e"
+
+placeholder = "Поиск приложений..." if st.get("language", "ru") == "ru" else "Search apps..."
+(rofi_dir / "current.rasi").write_text(
+    f"* {{\n"
+    f"    bg: {r_bg};\n"
+    f"    surface: {r_surf};\n"
+    f"    border-col: {r_bord};\n"
+    f"    fg: {r_fg};\n"
+    f"    fg-muted: {r_muted};\n"
+    f"    pill-bg: {accent};\n"
+    f"    pill-fg: #ffffff;\n"
+    f"    accent: {accent};\n"
+    f"    background-color: transparent;\n"
+    f"    text-color: @fg;\n"
+    f"    margin: 0;\n"
+    f"    padding: 0;\n"
+    f"}}\n"
+    f"window {{\n"
+    f"    width: 700px;\n"
+    f"    border: 1px solid;\n"
+    f"    border-color: @border-col;\n"
+    f"    border-radius: {rounding}px;\n"
+    f"    background-color: @bg;\n"
+    f"    padding: 20px;\n"
+    f"}}\n"
+    f"mainbox {{\n"
+    f"    spacing: 16px;\n"
+    f"    background-color: transparent;\n"
+    f"    children: [ inputbar, listview ];\n"
+    f"}}\n"
+    f"inputbar {{\n"
+    f"    background-color: @surface;\n"
+    f"    border: 1px solid;\n"
+    f"    border-color: @border-col;\n"
+    f"    border-radius: 999px;\n"
+    f"    padding: 11px 18px;\n"
+    f"    spacing: 10px;\n"
+    f"    children: [ prompt, entry ];\n"
+    f"}}\n"
+    f"prompt {{\n"
+    f"    enabled: true;\n"
+    f"    str: \"󰍉\";\n"
+    f"    text-color: @accent;\n"
+    f"    font: \"JetBrainsMono Nerd Font 12\";\n"
+    f"    vertical-align: 0.5;\n"
+    f"}}\n"
+    f"entry {{\n"
+    f"    placeholder: \"{placeholder}\";\n"
+    f"    placeholder-color: @fg-muted;\n"
+    f"    text-color: @fg;\n"
+    f"    vertical-align: 0.5;\n"
+    f"    font: \"Inter 11\";\n"
+    f"}}\n"
+    f"listview {{\n"
+    f"    columns: 4;\n"
+    f"    lines: 3;\n"
+    f"    fixed-columns: true;\n"
+    f"    fixed-height: true;\n"
+    f"    spacing: 10px;\n"
+    f"    scrollbar: false;\n"
+    f"    border: 0px;\n"
+    f"    background-color: transparent;\n"
+    f"}}\n"
+    f"element {{\n"
+    f"    orientation: vertical;\n"
+    f"    spacing: 8px;\n"
+    f"    padding: 14px 8px 12px 8px;\n"
+    f"    border-radius: {max(12, rounding - 6)}px;\n"
+    f"    border: 1px solid;\n"
+    f"    border-color: transparent;\n"
+    f"    background-color: transparent;\n"
+    f"}}\n"
+    f"element normal.normal, element alternate.normal, element normal.active, element alternate.active {{\n"
+    f"    background-color: transparent;\n"
+    f"    text-color: @fg;\n"
+    f"}}\n"
+    f"element selected.normal, element selected.active {{\n"
+    f"    background-color: @pill-bg;\n"
+    f"    border-color: @pill-bg;\n"
+    f"    text-color: @pill-fg;\n"
+    f"}}\n"
+    f"element-icon {{\n"
+    f"    size: 40px;\n"
+    f"    horizontal-align: 0.5;\n"
+    f"    background-color: transparent;\n"
+    f"}}\n"
+    f"element-text {{\n"
+    f"    horizontal-align: 0.5;\n"
+    f"    text-color: inherit;\n"
+    f"    background-color: transparent;\n"
+    f"    font: \"Inter 10\";\n"
+    f"}}\n",
+    encoding="utf-8",
+)
+
+foot_dir = cfg / "foot"
+foot_dir.mkdir(parents=True, exist_ok=True)
+acc_hex = accent.lstrip("#")
+if theme == "light":
+    (foot_dir / "current.ini").write_text(
+        "[main]\ninitial-color-theme=light\n\n"
+        f"[colors-light]\nalpha=0.94\nbackground=f5f6fa\nforeground=0e1015\ncursor=f5f6fa {acc_hex}\n"
+        f"selection-foreground=ffffff\nselection-background={acc_hex}\n"
+        "regular0=181b22\nregular1=d71921\nregular2=16a34a\nregular3=d97706\n"
+        "regular4=2563eb\nregular5=9333ea\nregular6=0891b2\nregular7=334155\n"
+        "bright0=64748b\nbright1=ef4444\nbright2=22c55e\nbright3=f59e0b\n"
+        "bright4=3b82f6\nbright5=a855f7\nbright6=06b6d4\nbright7=0e1015\n",
+        encoding="utf-8",
+    )
+    sp_frame = "#9aa1b2"
+    sp_id_bg = "#101218"
+    sp_id_fg = "#ffffff"
+    sp_id_host = "#a8adb8"
+    sp_dir_bg = "#e4e7f0"
+    sp_dir_fg = "#0e1015"
+    sp_time = "#646b7a"
+    sp_git_fg = "#ffffff"
+    ff_fg = "38;2;16;18;24"
+    ff_sep = "38;2;120;126;140"
+else:
+    (foot_dir / "current.ini").write_text(
+        "[main]\ninitial-color-theme=dark\n\n"
+        f"[colors-dark]\nalpha=0.93\nbackground=0c0e13\nforeground=f2f4f8\ncursor=0c0e13 {acc_hex}\n"
+        f"selection-foreground=ffffff\nselection-background={acc_hex}\n"
+        "regular0=181b22\nregular1=d71921\nregular2=26c978\nregular3=f59e0b\n"
+        "regular4=3b9eff\nregular5=c084fc\nregular6=22d3ee\nregular7=d8dce6\n"
+        "bright0=5c6370\nbright1=ff4d57\nbright2=4ade80\nbright3=fbbf24\n"
+        "bright4=60a5fa\nbright5=d8b4fe\nbright6=67e8f9\nbright7=ffffff\n",
+        encoding="utf-8",
+    )
+    sp_frame = "#5c6370"
+    sp_id_bg = "#f2f4f8"
+    sp_id_fg = "#0e1016"
+    sp_id_host = "#4b5263"
+    sp_dir_bg = "#1c202b"
+    sp_dir_fg = "#f2f4f8"
+    sp_time = "#7d8597"
+    sp_git_fg = "#0e1016" if accent.lower() == "#e8eaf0" else "#ffffff"
+    ff_fg = "38;2;242;244;248"
+    ff_sep = "38;2;115;122;136"
+
+ar = int(acc_hex[0:2], 16) if len(acc_hex) == 6 else 215
+ag = int(acc_hex[2:4], 16) if len(acc_hex) == 6 else 25
+ab = int(acc_hex[4:6], 16) if len(acc_hex) == 6 else 33
+ff_acc = f"38;2;{ar};{ag};{ab}"
+
+(cfg / "starship.toml").write_text(
+    'add_newline = true\n'
+    'command_timeout = 800\n\n'
+    'format = """\n'
+    f'[╭─ ]({sp_frame})[]({sp_id_bg})[● ]({accent} bg:{sp_id_bg})$username[·](#8e95a5 bg:{sp_id_bg})$hostname[]({sp_id_bg}) '
+    f'[]({sp_dir_bg})[󰉋 ]({accent} bg:{sp_dir_bg})$directory[]({sp_dir_bg})$git_branch$git_status$python$nodejs$rust$golang\n'
+    f'[╰─]({sp_frame})$status$character"""\n\n'
+    'right_format = """$cmd_duration$time"""\n\n'
+    '[username]\n'
+    'show_always = true\n'
+    f'style_user = "bold {sp_id_fg} bg:{sp_id_bg}"\n'
+    f'style_root = "bold {accent} bg:{sp_id_bg}"\n'
+    'format = "[$user]($style)"\n\n'
+    '[hostname]\n'
+    'ssh_only = false\n'
+    f'style = "{sp_id_host} bg:{sp_id_bg}"\n'
+    'format = "[$hostname]($style)"\n\n'
+    '[directory]\n'
+    f'style = "bold {sp_dir_fg} bg:{sp_dir_bg}"\n'
+    'read_only = " 󰌾"\n'
+    f'read_only_style = "bold {accent} bg:{sp_dir_bg}"\n'
+    'truncation_length = 3\n'
+    'truncation_symbol = "…/"\n'
+    'truncate_to_repo = true\n'
+    'home_symbol = "~"\n'
+    'format = "[$path]($style)[$read_only]($read_only_style)"\n\n'
+    '[git_branch]\n'
+    'symbol = "󰊢"\n'
+    f'style = "bold {sp_git_fg} bg:{accent}"\n'
+    f'format = " []({accent})[$symbol $branch]($style)[]({accent})"\n\n'
+    '[git_status]\n'
+    f'style = "bold {accent} bg:{sp_dir_bg}"\n'
+    f'format = " []({sp_dir_bg})[$all_status$ahead_behind]($style)[]({sp_dir_bg})"\n'
+    'conflicted = "×"\n'
+    'ahead = "↑${count}"\n'
+    'behind = "↓${count}"\n'
+    'diverged = "↕"\n'
+    'untracked = "?${count}"\n'
+    'stashed = "≡"\n'
+    'modified = "!${count}"\n'
+    'staged = "+${count}"\n'
+    'deleted = "-${count}"\n\n'
+    '[python]\n'
+    'symbol = "󰌠"\n'
+    f'style = "bold {sp_dir_fg} bg:{sp_dir_bg}"\n'
+    f'format = " []({sp_dir_bg})[$symbol $version]($style)[]({sp_dir_bg})"\n\n'
+    '[nodejs]\n'
+    'symbol = "󰎙"\n'
+    f'style = "bold #26c978 bg:{sp_dir_bg}"\n'
+    f'format = " []({sp_dir_bg})[$symbol $version]($style)[]({sp_dir_bg})"\n\n'
+    '[rust]\n'
+    'symbol = "󱘗"\n'
+    f'style = "bold #f59e0b bg:{sp_dir_bg}"\n'
+    f'format = " []({sp_dir_bg})[$symbol $version]($style)[]({sp_dir_bg})"\n\n'
+    '[golang]\n'
+    'symbol = "󰟓"\n'
+    f'style = "bold #3b9eff bg:{sp_dir_bg}"\n'
+    f'format = " []({sp_dir_bg})[$symbol $version]($style)[]({sp_dir_bg})"\n\n'
+    '[cmd_duration]\n'
+    'min_time = 500\n'
+    f'style = "{sp_time}"\n'
+    'format = "[󰔛 $duration]($style)  "\n\n'
+    '[time]\n'
+    'disabled = false\n'
+    'time_format = "%H:%M"\n'
+    f'style = "{sp_time}"\n'
+    'format = "[󰅐 $time]($style)"\n\n'
+    '[status]\n'
+    'disabled = false\n'
+    'style = "bold #ff4d57"\n'
+    'format = "[✕ $status ]($style)"\n\n'
+    '[character]\n'
+    f'success_symbol = "[❯]({accent} bold) "\n'
+    'error_symbol = "[❯](#ff4d57 bold) "\n'
+    f'vimcmd_symbol = "[❮]({sp_dir_fg} bold) "\n',
+    encoding="utf-8",
+)
+
+ff_dir = cfg / "fastfetch"
+ff_dir.mkdir(parents=True, exist_ok=True)
+ff_cfg = {
+    "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+    "logo": {
+        "type": "file",
+        "source": "~/.config/fastfetch/nothingarch.txt",
+        "color": {"1": ff_fg, "2": ff_acc},
+        "padding": {"top": 1, "left": 2, "right": 4},
+    },
+    "display": {
+        "separator": " · ",
+        "color": {"keys": ff_acc, "title": ff_fg, "separator": ff_sep},
+        "key": {"width": 14},
+    },
+    "modules": [
+        {
+            "type": "custom",
+            "format": f"\u001b[1;{ff_acc}m●\u001b[0m \u001b[1;{ff_fg}mNOTHINGARCH 3.5\u001b[0m  \u001b[{ff_sep}m// LIQUID GLASS\u001b[0m",
+        },
+        {"type": "separator", "string": "·"},
+        {"type": "os", "key": "󰣇  ОС"},
+        {"type": "kernel", "key": "󰌽  ЯДРО"},
+        {"type": "wm", "key": "󱂬  СРЕДА"},
+        {"type": "terminal", "key": "󰆍  ТЕРМИНАЛ"},
+        {"type": "shell", "key": "󰞷  SHELL"},
+        {"type": "cpu", "key": "󰍛  CPU", "format": "{1} ({5})"},
+        {"type": "memory", "key": "󰘚  RAM"},
+        {"type": "uptime", "key": "󰅐  АПТАЙМ"},
+        "break",
+        {"type": "colors", "symbol": "circle", "paddingLeft": 0},
+    ],
+}
+(ff_dir / "config.jsonc").write_text(_json.dumps(ff_cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+gtk4_dir = cfg / "gtk-4.0"
+gtk3_dir = cfg / "gtk-3.0"
+gtk4_dir.mkdir(parents=True, exist_ok=True)
+gtk3_dir.mkdir(parents=True, exist_ok=True)
+if theme == "light":
+    gtk_override = (
+        f"@define-color accent_bg_color {accent};\n"
+        f"@define-color accent_color {accent};\n"
+        "@define-color accent_fg_color #ffffff;\n"
+        "@define-color window_bg_color #f5f6fa;\n"
+        "@define-color window_fg_color #0e1015;\n"
+        "@define-color view_bg_color #ffffff;\n"
+        "@define-color view_fg_color #0e1015;\n"
+        "@define-color headerbar_bg_color #eef0f6;\n"
+        "@define-color headerbar_fg_color #0e1015;\n"
+        "@define-color sidebar_bg_color #eceff6;\n"
+        "@define-color sidebar_fg_color #0e1015;\n"
+        "@define-color card_bg_color #ffffff;\n"
+        "@define-color card_fg_color #0e1015;\n"
+    )
+else:
+    gtk_override = (
+        f"@define-color accent_bg_color {accent};\n"
+        f"@define-color accent_color {accent};\n"
+        "@define-color accent_fg_color #ffffff;\n"
+        "@define-color window_bg_color #0f1117;\n"
+        "@define-color window_fg_color #f2f4f8;\n"
+        "@define-color view_bg_color #0d0f15;\n"
+        "@define-color view_fg_color #f2f4f8;\n"
+        "@define-color headerbar_bg_color #141720;\n"
+        "@define-color headerbar_fg_color #f2f4f8;\n"
+        "@define-color sidebar_bg_color #12151e;\n"
+        "@define-color sidebar_fg_color #e6e8ef;\n"
+        "@define-color card_bg_color #171b26;\n"
+        "@define-color card_fg_color #f2f4f8;\n"
+        "@define-color popover_bg_color #161a24;\n"
+        "@define-color popover_fg_color #f2f4f8;\n"
+    )
+(gtk4_dir / "gtk.css").write_text(gtk_override, encoding="utf-8")
+(gtk3_dir / "gtk.css").write_text(gtk_override, encoding="utf-8")
+
+hyprlock = cfg / "hypr" / "hyprlock.conf"
+if hyprlock.exists():
+    custom_w = str(st.get("custom_wallpaper", "")).strip()
+    if wall == "custom" and custom_w and Path(custom_w).exists():
+        wall_path = custom_w
+    else:
+        wall_path = f"/usr/share/backgrounds/nothingarch/nothing-{theme}-{wall}.png"
+        if not Path(wall_path).exists():
+            wall_path = f"/usr/share/backgrounds/nothingarch/nothing-{theme}-liquid.png"
+    lines = hyprlock.read_text(encoding="utf-8").splitlines()
+    new_lines = [f"    path = {wall_path}" if l.strip().startswith("path = ") else l for l in lines]
+    hyprlock.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+PYEOF
+}
+
+apply_all() {
+    local theme="$1"
+    local wall_style="$2"
+    local custom_wall
+    custom_wall="$(read_field custom_wallpaper "")"
+    local wall_img="$WALL_DIR/nothing-${theme}-${wall_style}.png"
+    if [[ "$wall_style" == "custom" && -n "$custom_wall" && -f "$custom_wall" ]]; then
+        wall_img="$custom_wall"
+    elif [[ ! -f "$wall_img" ]]; then
+        wall_img="$WALL_DIR/nothing-${theme}-liquid.png"
+    fi
+
+    sync_configs
+    [[ -f "$HOME/.config/kitty/themes/${theme}.conf" ]] && cp "$HOME/.config/kitty/themes/${theme}.conf" "$HOME/.config/kitty/themes/current.conf"
+
+    if [[ "$theme" == "light" ]]; then
+        if [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]] && command -v gsettings >/dev/null 2>&1; then
+            (
+                gsettings set org.gnome.desktop.interface color-scheme 'prefer-light' 2>/dev/null || true
+                gsettings set org.gnome.desktop.interface gtk-theme 'Adwaita' 2>/dev/null || true
+                gsettings set org.gnome.desktop.sound event-sounds false 2>/dev/null || true
+                gsettings set org.gnome.desktop.sound input-feedback-sounds false 2>/dev/null || true
+            ) &
+        fi
+        sed -i 's/gtk-application-prefer-dark-theme=1/gtk-application-prefer-dark-theme=0/g; s/Adwaita-dark/Adwaita/g' "$HOME/.config/gtk-3.0/settings.ini" "$HOME/.config/gtk-4.0/settings.ini" 2>/dev/null || true
+    else
+        if [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]] && command -v gsettings >/dev/null 2>&1; then
+            (
+                gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark' 2>/dev/null || true
+                gsettings set org.gnome.desktop.interface gtk-theme 'Adwaita-dark' 2>/dev/null || true
+                gsettings set org.gnome.desktop.sound event-sounds false 2>/dev/null || true
+                gsettings set org.gnome.desktop.sound input-feedback-sounds false 2>/dev/null || true
+            ) &
+        fi
+        sed -i 's/gtk-application-prefer-dark-theme=0/gtk-application-prefer-dark-theme=1/g; s/gtk-theme-name=Adwaita$/gtk-theme-name=Adwaita-dark/g' "$HOME/.config/gtk-3.0/settings.ini" "$HOME/.config/gtk-4.0/settings.ini" 2>/dev/null || true
+    fi
+
+    if [[ -f "$wall_img" ]] && command -v swaybg >/dev/null 2>&1 && [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+        local prev_wall=""
+        [[ -f /tmp/nothing-cur-wall ]] && prev_wall="$(cat /tmp/nothing-cur-wall 2>/dev/null || true)"
+        if [[ "$prev_wall" != "$wall_img" ]] || ! pgrep -x swaybg >/dev/null 2>&1; then
+            local old_pids
+            old_pids="$(pgrep -x swaybg || true)"
+            nohup swaybg -i "$wall_img" -m fill >/dev/null 2>&1 &
+            printf '%s\n' "$wall_img" > /tmp/nothing-cur-wall
+            sleep 0.15
+            if [[ -n "$old_pids" ]]; then
+                kill $old_pids 2>/dev/null || true
+            fi
+        fi
+    fi
+
+    [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] && command -v hyprctl >/dev/null 2>&1 && timeout 2 hyprctl reload >/dev/null 2>&1 || true
+    if command -v waybar >/dev/null 2>&1 && [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+        pkill -x waybar 2>/dev/null || true
+        sleep 0.08
+        nohup waybar >/dev/null 2>&1 &
+    fi
+    if [[ -n "${WAYLAND_DISPLAY:-}" ]] && pgrep -x swaync >/dev/null 2>&1 && command -v swaync-client >/dev/null 2>&1; then
+        timeout 2 swaync-client -rs >/dev/null 2>&1 || true
+    fi
+
+    if [[ -f /tmp/nothing-widgets.pid ]]; then
+        kill -USR1 "$(cat /tmp/nothing-widgets.pid)" 2>/dev/null || true
+    fi
+    if command -v nothing-session-daemons >/dev/null 2>&1; then
+        nohup nothing-session-daemons >/dev/null 2>&1 &
+    fi
+}
+
+apply_css_fast() {
+    sync_configs
+    [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] && command -v hyprctl >/dev/null 2>&1 && timeout 2 hyprctl reload >/dev/null 2>&1 || true
+    if [[ -f /tmp/nothing-widgets.pid ]]; then
+        kill -USR1 "$(cat /tmp/nothing-widgets.pid)" 2>/dev/null || true
+    fi
+}
+
+CMD="${1:-status}"
+CUR_THEME="$(read_field theme dark)"
+CUR_WALL="$(read_field wallpaper liquid)"
+
+case "$CMD" in
+    dark)
+        write_field theme dark
+        apply_all dark "$CUR_WALL"
+        ;;
+    light)
+        write_field theme light
+        apply_all light "$CUR_WALL"
+        ;;
+    toggle)
+        if [[ "$CUR_THEME" == "dark" ]]; then
+            NEW_THEME="light"
+        else
+            NEW_THEME="dark"
+        fi
+        write_field theme "$NEW_THEME"
+        apply_all "$NEW_THEME" "$CUR_WALL"
+        ;;
+    wallpaper)
+        if [[ "${2:-}" == "custom" && -n "${3:-}" && -f "${3:-}" ]]; then
+            write_field custom_wallpaper "$3"
+            write_field wallpaper custom
+            apply_all "$CUR_THEME" custom
+        elif [[ -n "${2:-}" ]]; then
+            NEW_WALL="$2"
+            write_field wallpaper "$NEW_WALL"
+            apply_all "$CUR_THEME" "$NEW_WALL"
+        else
+            case "$CUR_WALL" in
+                liquid) NEW_WALL="shapes" ;;
+                shapes) NEW_WALL="glyph" ;;
+                glyph) NEW_WALL="silk" ;;
+                silk) NEW_WALL="prism" ;;
+                prism) NEW_WALL="orbit" ;;
+                orbit) NEW_WALL="aurora" ;;
+                aurora) NEW_WALL="matrix" ;;
+                matrix) NEW_WALL="monochrome" ;;
+                monochrome) NEW_WALL="dune" ;;
+                dune) NEW_WALL="grid" ;;
+                grid) NEW_WALL="cosmos" ;;
+                *) NEW_WALL="liquid" ;;
+            esac
+            write_field wallpaper "$NEW_WALL"
+            apply_all "$CUR_THEME" "$NEW_WALL"
+        fi
+        ;;
+    apply)
+        apply_all "$CUR_THEME" "$CUR_WALL"
+        ;;
+    css)
+        apply_css_fast
+        ;;
+    status)
+        if [[ "$CUR_THEME" == "light" ]]; then
+            printf '{"text":"СВЕТЛАЯ","tooltip":"Переключить на тёмную тему (Super+Shift+T)","class":"light"}\n'
+        else
+            printf '{"text":"ТЁМНАЯ","tooltip":"Переключить на светлую тему (Super+Shift+T)","class":"dark"}\n'
+        fi
+        ;;
+    *)
+        printf 'Использование: nothing-theme {dark|light|toggle|wallpaper [стиль]|apply|status}\n' >&2
+        exit 1
+        ;;
+esac

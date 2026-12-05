@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Терминал
+Name[en]=Terminal
+Comment=Терминал NothingArch (foot + zsh)
+Exec=nothing-terminal
+Icon=utilities-terminal
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=terminal;console;shell;zsh;терминал;консоль;

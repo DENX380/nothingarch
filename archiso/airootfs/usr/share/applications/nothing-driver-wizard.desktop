@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Мастер драйверов NothingArch
+GenericName=Выбор и установка драйверов
+Comment=Автоопределение железа и выборочная установка драйверов GPU, Wi-Fi, Bluetooth и периферии
+Exec=nothing-driver-wizard
+Icon=preferences-system
+Terminal=false
+Categories=System;Settings;
+StartupWMClass=org.nothingarch.drivers

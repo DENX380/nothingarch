@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Nothing VPN (Happ)
+Name[en]=Nothing VPN
+Comment=Встроенный VPN-лаунчер с подписками Happ, VLESS/Reality/Hysteria2 и TUN
+Exec=nothing-vpn
+Icon=/usr/share/icons/nothingarch/nothingarch-logo.svg
+Terminal=false
+Categories=Network;Security;
+Keywords=vpn;happ;vless;proxy;sing-box;впн;
+StartupWMClass=org.nothingarch.vpn

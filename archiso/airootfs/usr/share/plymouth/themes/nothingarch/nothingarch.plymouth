@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=NothingArch
+Description=Dot-matrix Glyph radar boot animation for NothingArch Linux
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/nothingarch
+ScriptFile=/usr/share/plymouth/themes/nothingarch/nothingarch.script

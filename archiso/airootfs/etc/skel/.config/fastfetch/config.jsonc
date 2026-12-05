@@ -1,0 +1,51 @@
+{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  "logo": {
+    "type": "file",
+    "source": "~/.config/fastfetch/nothingarch.txt",
+    "color": {
+      "1": "38;2;242;244;248",
+      "2": "38;2;215;25;33"
+    },
+    "padding": {
+      "top": 1,
+      "left": 2,
+      "right": 4
+    }
+  },
+  "display": {
+    "separator": " · ",
+    "color": {
+      "keys": "38;2;215;25;33",
+      "title": "38;2;242;244;248",
+      "separator": "38;2;115;122;136"
+    },
+    "key": {
+      "width": 14
+    }
+  },
+  "modules": [
+    {
+      "type": "custom",
+      "format": "\u001b[1;38;2;215;25;33m●\u001b[0m \u001b[1;38;2;242;244;248mNOTHINGARCH 3.5\u001b[0m  \u001b[38;2;130;136;150m// LIQUID GLASS\u001b[0m"
+    },
+    {
+      "type": "separator",
+      "string": "·"
+    },
+    { "type": "os", "key": "󰣇  ОС" },
+    { "type": "kernel", "key": "󰌽  ЯДРО" },
+    { "type": "wm", "key": "󱂬  СРЕДА" },
+    { "type": "terminal", "key": "󰆍  ТЕРМИНАЛ" },
+    { "type": "shell", "key": "󰞷  SHELL" },
+    { "type": "cpu", "key": "󰍛  CPU", "format": "{1} ({5})" },
+    { "type": "memory", "key": "󰘚  RAM" },
+    { "type": "uptime", "key": "󰅐  АПТАЙМ" },
+    "break",
+    {
+      "type": "colors",
+      "symbol": "circle",
+      "paddingLeft": 0
+    }
+  ]
+}
