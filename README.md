@@ -1,102 +1,101 @@
 # NothingArch 3.5
 
-Операционная система и окружение рабочего стола на базе **Arch Linux** и **Hyprland (Wayland)** в стиле **Nothing OS + Liquid Glass**.
+<p align="center">
+  <b>English</b> · <a href="README.ru.md">Русский</a>
+</p>
+
+A custom **Arch Linux** + **Hyprland (Wayland)** desktop operating system styled after **Nothing OS 3.0 + Liquid Glass**, tuned for both modern workstations and low-end hardware.
 
 <p align="center">
   <img src="docs/screenshots/desktop.png" alt="NothingArch 3.5 Desktop" width="100%" />
 </p>
 
-## Галерея
+## Gallery
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/monochrome.png" alt="Аналоговые часы и Монохром 09" />
-      <br /><sub><b>Аналоговый циферблат, круглый календарь и «09 Монохром»</b></sub>
+      <img src="docs/screenshots/monochrome.png" alt="Analog Clock & Monochrome 09" />
+      <br /><sub><b>Analog Clock, Circular Calendar & 09 Monochrome</b></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/widgets-stacked.png" alt="Вертикальные часы и 7-точечный календарь" />
-      <br /><sub><b>Вертикальные часы Nothing 3.0 и 7-точечный календарь</b></sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/widgets-dune-pill.png" alt="Капсульные часы и обои Дюна" />
-      <br /><sub><b>Капсульные часы, винил-плеер, кольца активности и «10 Дюна»</b></sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/settings-widgets.png" alt="Выбор стилей часов и виджетов" />
-      <br /><sub><b>Настройки часов и вариаций виджетов Nothing OS</b></sub>
+      <img src="docs/screenshots/widgets-stacked.png" alt="Stacked Clock & 7-Dot Week Calendar" />
+      <br /><sub><b>Nothing 3.0 Stacked Clock & 7-Dot Week Calendar</b></sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/control-center.png" alt="Центр управления" />
-      <br /><sub><b>Центр управления (Super + A)</b></sub>
+      <img src="docs/screenshots/widgets-dune-pill.png" alt="Glass Pill Clock & Dune 10" />
+      <br /><sub><b>Glass Pill Clock, Vinyl Player, Activity Rings & 10 Dune</b></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/settings-animations.png" alt="Настройки анимаций" />
-      <br /><sub><b>Настройки анимаций и режим для слабых ПК</b></sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/settings-appearance.png" alt="Внешний вид и акценты" />
-      <br /><sub><b>Готовые образы и 9 цветовых акцентов</b></sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/terminal.png" alt="Терминал Foot и Fastfetch" />
-      <br /><sub><b>Терминал Foot, Zsh, Starship и Glyph Fastfetch</b></sub>
+      <img src="docs/screenshots/settings-widgets.png" alt="Clock & Widget Variations" />
+      <br /><sub><b>Clock Styles & Nothing OS Widget Variations</b></sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/files.png" alt="Файлы Nautilus" />
-      <br /><sub><b>Файловый менеджер (Nautilus GTK4)</b></sub>
+      <img src="docs/screenshots/control-center.png" alt="Control Center" />
+      <br /><sub><b>Control Center (Super + A)</b></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/store.png" alt="Магазин приложений" />
-      <br /><sub><b>Магазин приложений (Arch Repo + Flathub + виджеты)</b></sub>
+      <img src="docs/screenshots/settings-animations.png" alt="Animation Settings" />
+      <br /><sub><b>Animation Controls & Low-End PC Mode</b></sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/launcher.png" alt="Лаунчер Rofi" />
-      <br /><sub><b>Лаунчер приложений (Rofi)</b></sub>
+      <img src="docs/screenshots/settings-appearance.png" alt="Appearance & Accents" />
+      <br /><sub><b>One-Click Style Presets & 9 Accent Colors</b></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/powermenu.png" alt="Меню питания" />
-      <br /><sub><b>Меню питания (Super + Shift + E)</b></sub>
+      <img src="docs/screenshots/terminal.png" alt="Foot Terminal & Fastfetch" />
+      <br /><sub><b>Foot Terminal, Zsh, Starship & Glyph Fastfetch</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/files.png" alt="Nautilus File Manager" />
+      <br /><sub><b>File Manager (Nautilus GTK4)</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/store.png" alt="App Store" />
+      <br /><sub><b>App Store (Arch Repo + Flathub + Widget Builder)</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/launcher.png" alt="Rofi App Launcher" />
+      <br /><sub><b>App Launcher (Rofi)</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/powermenu.png" alt="Power Menu" />
+      <br /><sub><b>Power Menu (Super + Shift + E)</b></sub>
     </td>
   </tr>
 </table>
 
-## Быстрая установка на Arch Linux (одной командой)
+## Quick Install on Arch Linux (One Command)
 
-Выполните от обычного пользователя с правами `sudo`:
+Run as a regular user with `sudo` privileges:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/DENX380/nothingarch/main/install.sh | bash
 ```
 
-Для слабых ПК (2–4 ГБ ОЗУ, без QEMU, Ollama, scrcpy и KDE Connect, с включённым облегчённым режимом):
+For low-end PCs (2–4 GB RAM — skips QEMU, Ollama, scrcpy, and KDE Connect, and enables `low_end_mode` automatically):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/DENX380/nothingarch/main/install.sh | bash -s -- --lite
 ```
 
-Установщик автоматически сохраняет резервную копию ваших старых конфигов в `~/.nothingarch-backup-*`.
+Existing configs are automatically backed up to `~/.nothingarch-backup-*`.
 
 ---
 
-## Сборка загрузочного Live ISO
+## Building a Bootable Live ISO
 
-### 1. Через GitHub Actions (в облаке)
-1. Откройте вкладку **Actions → Build NothingArch ISO → Run workflow**.
-2. Скачайте готовый образ `nothingarch-YYYY.MM.DD-x86_64.iso` и `.sha256` из артефактов сборки.
-3. На Live ISO запустите `sudo nothingarch-install` для установки на диск (UEFI GPT или BIOS MBR, `ext4` или `btrfs`).
-
-### 2. Через Docker (Windows / Linux / macOS)
+### 1. Docker (Windows / Linux / macOS)
 
 ```powershell
 .\scripts\build-docker.ps1
@@ -106,56 +105,62 @@ curl -fsSL https://raw.githubusercontent.com/DENX380/nothingarch/main/install.sh
 ./scripts/build-docker.sh
 ```
 
-### 3. Нативно на Arch Linux
+### 2. Native Build on Arch Linux
 
 ```bash
 sudo pacman -S --needed archiso grub freetype2 dosfstools mtools squashfs-tools libisoburn rsync openssl python python-pillow python-numpy
 sudo ./scripts/build-iso.sh
 ```
 
-Готовый `.iso` появится в папке `out/`.
+The built `.iso` and `.sha256` will appear in `out/`. On the Live ISO, run `sudo nothingarch-install` to install to disk (UEFI GPT or BIOS MBR, `ext4` or `btrfs`).
+
+> A ready-to-use GitHub Actions workflow for cloud ISO builds is included in [`scripts/build-iso.workflow.yml`](scripts/build-iso.workflow.yml).
 
 ---
 
-## Основные возможности
+## Features
 
-- **Hyprland + Waybar + Rofi + SwayNC + Foot + Nautilus** — единая синхронизированная тема (тёмная и светлая).
-- **Настройки (`nothing-settings`)**:
-  - 4 готовых образа (*Nothing Классика*, *macOS Светлый*, *OLED Ночь*, *Лёгкий для слабых ПК*).
-  - 9 цветовых акцентов, стиль и толщина рамок окон, прозрачность, размер дока и экспорт/импорт профиля в JSON.
-  - Отдельная вкладка **«Анимации»**: пресеты физики (`Пружины macOS` / `Быстрые` / `Плавные` / `Минимум`), скорость 50–200%, стиль открытия окон и переключения рабочих столов, облегчённый режим.
-  - **12 коллекций обоев** (тёмная и светлая версии, 24 файла) + загрузка своего фото.
-- **Центр управления (`Super + A`)**: Wi-Fi, Bluetooth, звук/яркость/микрофон, профили питания, масштаб экрана, снимок области, буфер обмена и «Не беспокоить».
-- **Оптимизация для слабых ПК**: ZRAM (`zstd`, `min(ram, 8192)`), `vm.swappiness=100`, `udev`-правила планировщиков I/O (`none` / `mq-deadline` / `bfq`), запуск фоновых служб экосистемы только по требованию, ~985 МБ ОЗУ в простое.
-- **Встроенные приложения (GTK4)**: Настройки, Магазин приложений (`pacman` / `Flathub` / конструктор виджетов), Glyph Connect, Sing-Box VPN, VM Studio (KVM/QEMU), ИИ-агент ОС (локальный Ollama и облачные API), Мастер драйверов.
-- **Полный брендированный стек загрузки**: GRUB → Plymouth → SDDM (Qt6 QML).
+- **Unified Wayland Desktop**: Hyprland, Waybar, Rofi, SwayNC, Foot (`zsh` + `starship`), and Nautilus (GTK4) synced across Dark & Light themes.
+- **Nothing OS 3.0 Clocks & Widgets (`nothing-widgets`)**:
+  - **5 Clock Styles**: *Nothing 3.0 Editorial*, *Analog Cairo Dial*, *Vertical Stacked*, *Glass Pill*, and optional *Dot-Matrix (Doto)*.
+  - **Widget Variations**: Calendar (*Card / Circle / 7-Dot Week*), Quick Connect (*Tactile Circles / Pills / Minimal*), Media Player (*Vinyl Disc / Card / Pill*), and System Activity (*Circular Rings / Segmented Bar / Compact Strip*).
+  - Drag-and-drop desktop layout editing (`Super + Shift + D`) + macOS-style dock magnification.
+- **Settings Studio (`nothing-settings`)**:
+  - 4 one-click full OS themes (*Nothing Classic*, *macOS Light*, *OLED Night*, *Lite for Low-End PCs*).
+  - 9 accent colors, window border style/width, window opacity, dock size, and JSON profile export/import.
+  - Dedicated **Animations** tab: physics presets (*macOS Springs / Snappy / Fluid / Minimal*), 50–200% speed slider, window/workspace transition styles, and Low-End PC Mode toggle.
+  - **12 built-in wallpaper collections** (Dark & Light pairs, 24 files) plus custom photo upload.
+- **Control Center (`Super + A`)**: Wi-Fi, Bluetooth, vertical Volume / Brightness / Mic pill sliders, Power Profile, Display Scale, Region Screenshot, Clipboard History, and Do Not Disturb.
+- **Low-End PC Optimizations**: ZRAM (`zstd`, `min(ram, 8192)`), `vm.swappiness=100`, `udev` I/O scheduler rules (`none` NVMe / `mq-deadline` SSD / `bfq` HDD), on-demand ecosystem daemons (`~985 MB` idle RAM), and 1-click system cache cleaner.
+- **Built-in GTK4 Apps**: Settings, App Store (`pacman` + Flathub + Custom Widget Builder), Glyph Connect, Sing-Box VPN client, VM Studio (KVM/QEMU), OS AI Agent (local Ollama & OpenAI-compatible APIs), and Hardware Driver Wizard.
+- **Full Branded Boot Stack**: GRUB → Plymouth → SDDM (Qt6 QML).
 
 ---
 
-## Горячие клавиши
+## Keybindings
 
-| Комбинация | Действие |
+| Shortcut | Action |
 | :--- | :--- |
-| `Super + Space` / `Super + D` | Поиск и запуск приложений (Rofi) |
-| `Super + Return` | Терминал (`foot` + `zsh` + `starship`) |
-| `Super + E` | Файлы (`nautilus`) |
-| `Super + B` | Браузер (`firefox`) |
-| `Super + A` | Центр управления |
-| `Super + ,` | Настройки |
-| `Super + S` | Магазин приложений |
+| `Super + Space` / `Super + D` | App Launcher (Rofi) |
+| `Super + Return` | Terminal (`foot` + `zsh` + `starship`) |
+| `Super + E` | File Manager (`nautilus`) |
+| `Super + B` | Browser (`firefox`) |
+| `Super + A` | Control Center |
+| `Super + ,` | Settings |
+| `Super + S` | App Store |
 | `Super + G` | Glyph Connect |
-| `Super + U` | VPN |
-| `Super + I` | ИИ-агент ОС |
-| `Super + Shift + D` | Режим перемещения виджетов |
-| `Super + Shift + T` | Переключить тёмную / светлую тему |
-| `Super + Shift + W` | Следующие обои |
-| `Super + V` | История буфера обмена (`cliphist`) |
-| `Super + Shift + S` / `Print` | Снимок выделенной области |
-| `Super + L` | Блокировка экрана (`hyprlock`) |
-| `Super + Shift + E` | Меню питания |
-| `Super + Q` | Закрыть окно |
-| `Alt + Shift` | Переключение раскладки US / RU |
+| `Super + U` | VPN Client |
+| `Super + I` | OS AI Agent |
+| `Super + Shift + D` | Edit Desktop Widget Layout |
+| `Super + Shift + T` | Toggle Dark / Light Theme |
+| `Super + Shift + W` | Next Wallpaper |
+| `Super + V` | Clipboard History (`cliphist`) |
+| `Super + Shift + S` / `Print` | Area Screenshot |
+| `Super + L` | Lock Screen (`hyprlock`) |
+| `Super + Shift + E` | Power Menu |
+| `Super + Q` | Close Active Window |
+| `Alt + Shift` | Switch Keyboard Layout (US / RU) |
 
-## Учётные данные Live ISO
+## Live ISO Credentials
 
-Пользователь `live`, пароль `nothing` (после установки через `nothingarch-install` учётная запись `live` и автологин удаляются).
+User `live`, password `nothing` (automatically removed after installing to disk with `nothingarch-install`).
